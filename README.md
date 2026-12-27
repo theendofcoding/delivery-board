@@ -27,7 +27,9 @@ It is not enough for a project with a firm date and high risk. Those need a deta
 
 ## Try it
 
-You need Node.js 22.22.2 or later.
+There is a demo with sample data at [theendofcoding.com/delivery-board](https://theendofcoding.com/delivery-board).
+
+To run it yourself, you need Node.js 22.22.2 or later.
 
 ```bash
 npm install

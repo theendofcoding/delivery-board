@@ -28,7 +28,7 @@ That is enough for most work. It is **not enough for a project with a firm date 
 | **Buffer**   | Time added to every duration, for what always comes up: a day off, a sick day, an urgent question. 20% unless the team changes it.                                                                                          |
 | **Turn**     | A stretch of days when someone looks after support.                                                                                                                                                                         |
 | **Source**   | A place in the tracker that has projects and issues, such as a GitHub repository or a Jira space. A person chooses which ones this tool looks at.                                                                           |
-| **Done**     | Customers have it. Not "the code is merged".                                                                                                                                                                                |
+| **Done**     | For a project: the people it is for have it, usually customers. Not "the code is merged".                                                                                                                                   |
 
 ### What other tools call them
 
@@ -66,7 +66,7 @@ People count on an end date that is not firm too, once the work has started. So 
 2. **The tool suggests, a person decides.** Anything can be set by hand. The tool warns about it, and never blocks it.
 3. **What a person has set stays.** The schedule only moves projects that it placed itself.
 4. **The same chart for every project:** finished issues against all issues, over time. The total is always visible, so growing scope is too. It appears on the day the project starts. A dashed line shows the even pace that the end date asks for.
-5. **Changes go straight to the tracker**, under the name of the person who made them.
+5. **Changes go straight to the tracker**, under the name of the person who made them. On a team server, everyone shares one account.
 
 ## The team
 
@@ -194,7 +194,7 @@ A project can pause for one that gets its place later, so the tool goes through 
 
 ## Support rotation
 
-A team has two settings: how many people take support at the same time (one, or zero for no rotation), and how many weeks a turn lasts (two). A team without a rotation lets the buffer cover support, so support is never counted twice. When only one person can take turns, the plan and the suggested schedule say that a rotation takes room from all of their projects, and lead to the setting. The schedule says it next to the projects that do not fit, when support is the reason. Turns that were already filled stop counting when the rotation is turned off.
+A team has two settings: how many people take support at the same time (one, or zero for no rotation), and how many weeks a turn lasts (two). A team without a rotation lets the buffer cover support, so support is never counted twice. That only works when support is rare. When only one person can take turns, the plan and the suggested schedule say that a rotation takes room from all of their projects, and lead to the setting. The schedule says it next to the projects that do not fit, when support is the reason. Turns that were already filled stop counting when the rotation is turned off.
 
 A person's turn counts from its first day, also when they are put on it halfway. Turns follow each other from the first day of the period. One is shorter when the period ends, or when the next one already has its dates. A turn that someone is on keeps its dates when the period gets longer. Changing how long a turn lasts, turning the rotation off, or moving the first day of a period removes the turns that have not started yet, so that they can be filled again. Ending the period earlier removes the turns after its new end, and shortens one that crosses it. This can be undone.
 
