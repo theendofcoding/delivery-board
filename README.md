@@ -56,7 +56,7 @@ What you change here changes your issues. The plan stays on your computer, in th
 
 `npm start` builds the page and serves it on port 3100. Everyone who opens it sees the same plan. It is for a private server, which needs Node.js, `npm install`, and `gh`, like your computer above. It also needs three things around it:
 
-- **Something that decides who gets in,** such as your VPN or a proxy with your company's sign-in. This tool has no sign-in, and never asks who someone is. Whoever can reach it can do anything its GitHub account can do.
+- **Something that decides who gets in,** such as your VPN, or a proxy with your company's sign-in, like [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) or [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/). We have not tested these two with it. Let in your team only, because some sign-in services accept anyone. This tool has no sign-in, and never asks who someone is. Whoever can reach it can do anything its GitHub account can do.
 - **HTTPS.** Without it, a browser does not say which site a question comes from, and the server refuses to answer: you see "The plan could not be loaded". Your proxy usually does this part, also behind a VPN. Give the tool an address of its own, not a folder of another site, and let requests of up to 15 MB through, for images. HTTPS does not keep anyone out.
 - **A GitHub account of its own,** with write access to the repositories you plan with, and to nothing else. Sign `gh` in as the user that runs `npm start`, or set `GH_TOKEN`.
 
@@ -117,14 +117,18 @@ Change [SPEC.md](SPEC.md) first, then ask your coding agent to make the code mat
 
 ## Wishlist
 
-What we would like to add next. Each is in the issues with the label [`project`](https://github.com/theendofcoding/delivery-board/labels/project), so this tool can plan its own work:
+This tool does what it was built for: it shows the core of the book's process at work. It may keep growing, or it may stay as it is: there is no fixed roadmap, and there are no dates. These features would make it more complete. Each is an open [issue with the label `project`](https://github.com/theendofcoding/delivery-board/labels/project), so this tool can plan its own work:
 
+- **Dependencies:** a project that waits for another one. Linear has them. So does Jira, but showing them across its spaces, which used to be called projects, takes the Premium plan.
+- **A sign-in of its own,** with your company's account, such as Okta. A public address would then only need HTTPS in front, not something that checks who gets in, and the tool would know who made a change.
 - **Intake:** collect ideas for projects, review them, and rank them by value and strategy, with an agent that proposes the order and gives its reasons.
 - **History of the plan:** what changed in scope, dates, and priority, when, and why.
 - **Reports:** a summary for leadership of what changed over a period, written from that history.
+- **Several versions of a plan,** to see what would happen. Jira has them in its Premium plan, as scenarios.
+- **Asking an agent** to change the plan, in plain language. Jira's AI can do this for capacity, in the Premium plan, and Linear's agent can update projects.
 - **Jira,** and then **Linear,** as two more trackers.
 
-There are no dates, and no promises. If you need one of these now, [add it to your copy](#make-it-yours).
+If you need one of these now, [add it to your copy](#make-it-yours).
 
 ## Contributing
 

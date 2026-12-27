@@ -2,7 +2,7 @@
 
 "Delivery Board" is a working name.
 
-A small planning and progress tool that sits on top of a tracker (GitHub today, then Jira, then Linear). The tracker keeps the issues. This tool keeps the plan, shows progress, and runs the team's weekly review.
+A small planning and progress tool that sits on top of a tracker (GitHub today, with Jira and Linear on the wishlist). The tracker keeps the issues. This tool keeps the plan, shows progress, and runs the team's weekly review.
 
 It exists to show the process described in _The End of Coding_, and to be copied and adapted.
 
@@ -34,11 +34,11 @@ That is enough for most work. It is **not enough for a project with a firm date 
 
 They are called project and issue here, whatever the tracker calls them. There are no types of issues. Only a source has the tracker's own name on screen, such as "repository".
 
-| Here        | GitHub                            | Jira (planned)                                                        | Linear (later) |
-| ----------- | --------------------------------- | --------------------------------------------------------------------- | -------------- |
-| **Project** | An issue with the label `project` | Epic                                                                  | Project        |
-| **Issue**   | A sub-issue of that issue         | Work item, called issue until 2025: a story, a task, a bug, and so on | Issue          |
-| **Source**  | Repository                        | Space, called project until 2025                                      | Team           |
+| Here        | GitHub                            | Jira (wishlist)                                                       | Linear (wishlist) |
+| ----------- | --------------------------------- | --------------------------------------------------------------------- | ----------------- |
+| **Project** | An issue with the label `project` | Epic                                                                  | Project           |
+| **Issue**   | A sub-issue of that issue         | Work item, called issue until 2025: a story, a task, a bug, and so on | Issue             |
+| **Source**  | Repository                        | Space, called project until 2025                                      | Team              |
 
 GitHub also has Projects: tables and boards that show issues. They are something else, and this tool does not use them.
 
@@ -293,7 +293,7 @@ Every page has its own link, so that back, forward, bookmarks, and shared links 
 | A private server of a team, with `npm start` | The same, with one account for everyone | Files on the server, one plan for everyone |
 | Claude artifact (not written yet)            | The viewer's own Jira connection        | The artifact's database                    |
 
-The tool has no sign-in, on purpose. Who may open it is up to what it runs behind: the artifact, or the private network or proxy of a team. So the server only listens on its own computer unless someone says otherwise. No other website can show the page of that server inside its own. README.md says what a team needs around it.
+The tool has no sign-in. One is on the wishlist. Today, who may open it is up to what it runs behind: the artifact, or the private network or proxy of a team. So the server only listens on its own computer unless someone says otherwise. No other website can show the page of that server inside its own. README.md says what a team needs around it.
 
 ### What a tracker has to offer
 
@@ -360,13 +360,15 @@ Left out on purpose, to keep the tool simple. The book explains the first two in
 - Capacity in percentages: time on development, average time off, support
 - Skills or expertise when choosing a person
 - Individual performance numbers
-- A true optimizer, or several schedules to compare
-- Dependencies between projects
+- A true optimizer
 
 On the wishlist, as issues in the repository:
 
+- Dependencies between projects
+- A sign-in with the account of a company, off by default
 - Intake of ideas, before they are projects
 - A history of what changed in the plan, and a report made from it. Today, a project page only has its first end date, and its issues that were added, finished, and reopened, by day
+- Several versions of a plan to compare, and changing the plan by asking an agent
 - Jira and Linear
 
 Not needed yet:
