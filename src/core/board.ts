@@ -1,0 +1,76 @@
+/** What the board shows about an issue, besides its status. */
+import { daysBetween, type Day } from './day.ts'
+import {
+  currentStatus,
+  lastMovedOn,
+  type PlannedProject,
+  type Status,
+  type Issue,
+} from './model.ts'
+import { projectState } from './planning.ts'
+import { areAllDone } from './progress.ts'
+
+/** On a board with several projects, finished issues leave after this many days. */
+export const RECENTLY_DONE_DAYS = 14
+const LONG_IN_STATUS_DAYS = 7
+
+const daysInStatus = (issue: Issue, today: Day): number =>
+  daysBetween(lastMovedOn(issue) ?? issue.createdOn, today)
+
+export const isRecent = (issue: Issue, today: Day): boolean =>
+  currentStatus(issue) !== 'done' || daysInStatus(issue, today) < RECENTLY_DONE_DAYS
+
+/** Someone is working on it, or it waits for someone. */
+export const isStarted = (issue: Issue): boolean => !['todo', 'done'].includes(currentStatus(issue))
+
+/**
+ * What a board with several projects shows of one. Started work is always there, also when its project has
+ * not started yet, or was delivered without it. So is what was finished lately. The board of some
+ * people also has what they are asked to do in projects that start later. A project that someone chose
+ * has all of its issues to do.
+ */
+export const issuesOnBoard = (
+  { project, issues }: PlannedProject,
+  today: Day,
+  { personIds = [], isChosen = false }: { personIds?: readonly string[]; isChosen?: boolean } = {},
+): Issue[] => {
+  const state = projectState(project, today)
+  const isAsked = ({ assigneeId }: Issue) =>
+    state === 'not-started' && assigneeId !== null && personIds.includes(assigneeId)
+  return issues.filter(
+    (issue) =>
+      isRecent(issue, today) &&
+      (isChosen || state === 'active' || currentStatus(issue) !== 'todo' || isAsked(issue)),
+  )
+}
+
+/**
+ * Whether a project has a row on a board that is grouped by project. It has one with any issue to show.
+ * On the board of everyone, an active one also has it without any, because it is still open. But
+ * when only finished issues are left, and those are hidden, it is out of the way.
+ */
+export const hasRow = (
+  { project, issues }: PlannedProject,
+  shown: readonly Issue[],
+  today: Day,
+  { isForEveryone, hidesDone }: { isForEveryone: boolean; hidesDone: boolean },
+): boolean =>
+  shown.some((issue) => !hidesDone || currentStatus(issue) !== 'done') ||
+  (isForEveryone && projectState(project, today) === 'active' && !(hidesDone && areAllDone(issues)))
+
+/** How many days an issue has been blocked, or has waited long in another status. Otherwise `null`. */
+export const daysWaiting = (issue: Issue, today: Day): number | null => {
+  const status = currentStatus(issue)
+  const days = daysInStatus(issue, today)
+  if (status === 'blocked') return days
+  return status !== 'todo' && status !== 'done' && days >= LONG_IN_STATUS_DAYS ? days : null
+}
+
+/** The issues with this status. Started work that waits longest comes first, and new results do. */
+export const inLane = (issues: readonly Issue[], status: Status): Issue[] => {
+  const cards = issues.filter((issue) => currentStatus(issue) === status)
+  if (status === 'todo') return cards
+  const movedOn = (issue: Issue) => lastMovedOn(issue) ?? issue.createdOn
+  const oldestFirst = cards.toSorted((a, b) => movedOn(a).localeCompare(movedOn(b)))
+  return status === 'done' ? oldestFirst.toReversed() : oldestFirst
+}

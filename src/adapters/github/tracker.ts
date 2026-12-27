@@ -1,0 +1,857 @@
+/**
+ * Projects and issues, both in the issues of GitHub repositories. A project is one with the label
+ * "project", in one of the chosen repositories, and its issues are its sub-issues, in any repository.
+ * "Blocked" is a label too, because GitHub has no such status. The rest is what GitHub has: a
+ * status, an assignee, comments.
+ *
+ * GitHub does not tell when a status changed. So each time this looks, it compares every status with
+ * the last one it saw, and keeps what changed in `history`. An issue has not changed after its
+ * `updatedAt`, so that is when: right for a change that nobody edited the issue after, and
+ * otherwise a little late, never too early.
+ */
+import { dayOf, type Day } from '../../core/day.ts'
+import {
+  type Issue,
+  type Person,
+  type Project,
+  shortName,
+  type Source,
+  type Status,
+  STATUS_LABELS,
+} from '../../core/model.ts'
+import { Refusal, type NewImage, type Tracker } from '../../ports.ts'
+import { GITHUB } from './logo.ts'
+import { sourceFrom, type Repo } from './sources.ts'
+
+/** Something kept from one visit to the next. */
+export type Saved<T> = { load: () => Promise<T>; save: (next: T) => Promise<void> }
+
+/** By the id of the issue, oldest first. `at` is a moment, not a day. */
+export type History = Record<string, { at: string; to: Status }[]>
+/**
+ * By the id of the issue, what someone chose here. Not every repository has date fields. `finishedOn` is
+ * only there when it is another day than the one the issue was closed on.
+ */
+export type ProjectDates = Record<
+  string,
+  Partial<Pick<Project, 'startOn' | 'dueOn' | 'finishedOn'>>
+>
+
+/**
+ * Asks GitHub something. Rejects when GitHub refuses. Only a repository that is gone, or closed to
+ * this person, is `null` in the answer.
+ */
+export type Send = <Answer>(query: string, variables: Record<string, unknown>) => Promise<Answer>
+
+/**
+ * Adds a comment, or replaces the description, with images that GitHub does not have yet. The text
+ * names each one as a file, "./image-1.png". Only the `gh` program can do this, not the API.
+ */
+export type Attach = (
+  to: { repo: string; number: number; part: 'comment' | 'description'; text: string },
+  images: readonly { name: string; file: File }[],
+) => Promise<void>
+
+type User = { id: string; login: string; name: string | null }
+type GithubIssue = {
+  id: string
+  number: number
+  url: string
+  title: string
+  body: string
+  state: 'OPEN' | 'CLOSED'
+  stateReason: string | null
+  status: PlanningStatus | null
+  createdAt: string
+  updatedAt: string
+  closedAt: string | null
+  viewerCanDelete: boolean
+  repository: { databaseId: number; nameWithOwner: string }
+  parent: { number: number; repository: { databaseId: number } } | null
+  labels: { nodes: { name: string }[] }
+  assignees: { nodes: User[] }
+}
+type Page<T> = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: T[] }
+
+const PROJECT = 'project'
+const BLOCKED = 'blocked'
+/** Giving an issue another parent does not count as a change, so now and then it reads them all. */
+const READ_ALL_MS = 10 * 60_000
+
+const USER = 'id login name'
+const ISSUE = `
+  id number url title body state stateReason createdAt updatedAt closedAt viewerCanDelete
+  status { id name category { name } }
+  repository { databaseId nameWithOwner }
+  parent { number repository { databaseId } }
+  labels(first: 20) { nodes { name } }
+  assignees(first: 1) { nodes { ${USER} } }
+`
+// GitHub allows 100 sub-issues.
+const PROJECTS = `query Projects($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    databaseId nameWithOwner viewerPermission
+    issues(first: 20, after: $after, filterBy: { labels: ["${PROJECT}"] }) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ${ISSUE} subIssues(first: 100) { nodes { ${ISSUE} } } }
+    }
+  }
+}`
+const CHANGED = `query Changed($owner: String!, $name: String!, $after: String, $since: DateTime!) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $after, filterBy: { since: $since }) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ${ISSUE} }
+    }
+  }
+}`
+const SETUP = `query Setup($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    id
+    project: label(name: "${PROJECT}") { id }
+    blocked: label(name: "${BLOCKED}") { id }
+    planningStatuses(first: 50) { nodes { id name category { name } } }
+  }
+}`
+const NEW_LABEL = `mutation NewLabel($input: CreateLabelInput!) {
+  createLabel(input: $input) { label { id } }
+}`
+const CREATE = `mutation Create($input: CreateIssueInput!) {
+  createIssue(input: $input) { issue { ${ISSUE} } }
+}`
+const UPDATE = `mutation Update($input: UpdateIssueInput!) {
+  updateIssue(input: $input) { issue { ${ISSUE} } }
+}`
+const CANCEL = `mutation Cancel($id: ID!) {
+  closeIssue(input: { issueId: $id, stateReason: NOT_PLANNED }) { issue { ${ISSUE} } }
+}`
+const DELETE = `mutation Delete($id: ID!) {
+  deleteIssue(input: { issueId: $id }) { clientMutationId }
+}`
+// The label comes first, so that the answer of the last step has everything.
+const MOVE = `mutation Move(
+  $id: ID!, $status: ID!, $labels: [ID!]!, $isBlocked: Boolean!, $wasBlocked: Boolean!
+) {
+  addLabelsToLabelable(input: { labelableId: $id, labelIds: $labels })
+    @include(if: $isBlocked) { clientMutationId }
+  removeLabelsFromLabelable(input: { labelableId: $id, labelIds: $labels })
+    @include(if: $wasBlocked) { clientMutationId }
+  updateIssue(input: { id: $id, statusId: $status }) { issue { ${ISSUE} } }
+}`
+const PEOPLE = `query People($owner: String!, $name: String!, $text: String!) {
+  repository(owner: $owner, name: $name) {
+    assignableUsers(first: 100, query: $text) { nodes { ${USER} } }
+  }
+}`
+const LOGIN = `query Login($id: ID!) { node(id: $id) { ... on User { login name } } }`
+const COMMENTS = `query Comments(
+  $owner: String!, $name: String!, $number: Int!, $count: Int!, $before: String
+) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      bodyHTML
+      comments(last: $count, before: $before) {
+        totalCount
+        pageInfo { hasPreviousPage startCursor }
+        nodes {
+          id body bodyHTML createdAt viewerDidAuthor viewerCanUpdate
+          author { login ... on User { name } }
+        }
+      }
+    }
+  }
+}`
+const COMMENT = `mutation Comment($input: AddCommentInput!) {
+  addComment(input: $input) { clientMutationId }
+}`
+const EDIT_COMMENT = `mutation EditComment($input: UpdateIssueCommentInput!) {
+  updateIssueComment(input: $input) { clientMutationId }
+}`
+
+type PlanningStatus = { id: string; name: string; category: { name: string } }
+type Setup = {
+  id: string
+  project: { id: string } | null
+  blocked: { id: string } | null
+  planningStatuses: { nodes: PlanningStatus[] }
+}
+
+const isReview = ({ name }: { name: string }) => /review/i.test(name)
+/** For GitHub, "Project" and "project" are the same label. */
+const hasLabel = ({ labels }: GithubIssue, name: string) =>
+  labels.nodes.some((one) => one.name.toLowerCase() === name)
+const isLeftOut = ({ stateReason }: GithubIssue) =>
+  stateReason === 'NOT_PLANNED' || stateReason === 'DUPLICATE'
+
+type Place = { number: number; repository: { databaseId: number } }
+/**
+ * The id of an issue here. A repository keeps its number when someone renames it, and two of them can
+ * have an issue with the same number. `sourceIdOf` in `sources.ts` takes it apart.
+ */
+const idOf = ({ number, repository }: Place): string => `${repository.databaseId}-${number}`
+const repoOf = ({ repository }: Place): string => String(repository.databaseId)
+
+const statusOf = (issue: GithubIssue): Status => {
+  if (issue.state === 'CLOSED') return 'done'
+  if (hasLabel(issue, BLOCKED)) return 'blocked'
+  if (issue.status?.category.name !== 'Started') return 'todo'
+  return isReview(issue.status) ? 'in-review' : 'in-progress'
+}
+
+const personFrom = ({ id, login, name }: User): Person => ({
+  id,
+  name: name ?? login,
+  handle: login,
+})
+const assigneeOf = ({ assignees }: GithubIssue): string | null => assignees.nodes[0]?.id ?? null
+const toDay = (moment: string): Day => dayOf(new Date(moment))
+
+/** A project that someone starts in GitHub has started, also when nobody gave it a start here. */
+const startedOn = (issue: GithubIssue, history: History): Day | null => {
+  if (statusOf(issue) === 'todo') return null
+  const changes = history[idOf(issue)] ?? []
+  const start = changes[changes.findLastIndex(({ to }) => to === 'todo') + 1]
+  return start === undefined ? null : toDay(start.at)
+}
+
+/** "#12", or "shop#12" when there are several repositories. */
+type KeyOf = (issue: GithubIssue) => string
+
+const projectFrom = (
+  issue: GithubIssue,
+  key: string,
+  dates: ProjectDates,
+  history: History,
+): Project => {
+  const id = idOf(issue)
+  return {
+    id,
+    key,
+    url: issue.url,
+    sourceId: repoOf(issue),
+    title: issue.title,
+    description: issue.body,
+    canDelete: issue.viewerCanDelete,
+    ownerId: assigneeOf(issue),
+    startOn: startedOn(issue, history),
+    dueOn: null,
+    ...dates[id],
+    finishedOn: issue.closedAt === null ? null : (dates[id]?.finishedOn ?? toDay(issue.closedAt)),
+  }
+}
+
+const issueFrom = (
+  issue: GithubIssue,
+  key: string,
+  projectId: string,
+  history: History,
+): Issue => ({
+  id: idOf(issue),
+  key,
+  url: issue.url,
+  projectId,
+  title: issue.title,
+  description: issue.body,
+  canDelete: issue.viewerCanDelete,
+  assigneeId: assigneeOf(issue),
+  createdOn: toDay(issue.createdAt),
+  createdAt: issue.createdAt,
+  statusChanges: (history[idOf(issue)] ?? []).map(({ at, to }) => ({ on: toDay(at), to })),
+})
+
+/**
+ * GitHub only shows an image of a private repository from an address that expires in a few minutes.
+ * It is in the page that GitHub makes of a text, and both addresses have the id of the image.
+ */
+const IMAGE_ID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/
+/** Until 2024, an address had the repository and a number in it. */
+const IMAGE_ADDRESS = RegExp(
+  `https://github\\.com/(?:user-attachments/assets|[\\w.-]+/[\\w.-]+/assets/\\d+)/${IMAGE_ID.source}`,
+  'g',
+)
+const imageUrlsIn = (text: string, page: string): [address: string, url: string][] => {
+  const urls = [...page.matchAll(/<img[^>]* src="([^"]+)"/g)].map(([, url = '']) =>
+    url.replaceAll('&amp;', '&'),
+  )
+  return (text.match(IMAGE_ADDRESS) ?? []).flatMap((address) => {
+    const id = IMAGE_ID.exec(address)?.[0] ?? ''
+    const url = urls.find((one) => one.includes(id))
+    return url === undefined ? [] : [[address, url]]
+  })
+}
+/** It makes a link of the name of someone who has an account, and not of "@types/node". */
+const taggedIn = (page: string): string[] =>
+  [...page.matchAll(/<a [^>]*\buser-mention\b[^>]*>@([^<]+)<\/a>/g)].map(
+    ([, handle = '']) => handle,
+  )
+/** What GitHub takes. */
+const MAX_IMAGE_MB = 10
+
+/** In a repository that is gone, or closed to this person. */
+class Lost extends Error {}
+
+export const createGithubTracker = ({
+  send,
+  attach,
+  repos: savedRepos,
+  history: savedHistory,
+  dates: savedDates,
+  now = () => new Date(),
+}: {
+  send: Send
+  attach: Attach
+  /** The ones that someone chose. */
+  repos: { load: () => Promise<Repo[]> }
+  history: Saved<History>
+  dates: Saved<ProjectDates>
+  now?: () => Date
+}): Tracker => {
+  const ask = async <T>(
+    repo: string,
+    query: string,
+    variables: Record<string, unknown> = {},
+  ): Promise<T> => {
+    const [owner, name] = repo.split('/')
+    const answer = await send<{ repository: T | null }>(query, { owner, name, ...variables })
+    if (answer.repository === null) throw new Lost(`No access to ${repo}`)
+    return answer.repository
+  }
+  type Issues<T> = {
+    databaseId: number
+    nameWithOwner: string
+    viewerPermission: string | null
+    issues: Page<T>
+  }
+  const issuesOf = async <T>(
+    repo: string,
+    query: string,
+    variables: Record<string, unknown> = {},
+  ) => {
+    const found: T[] = []
+    let answer: Issues<T>
+    let after: string | null = null
+    do {
+      answer = await ask<Issues<T>>(repo, query, { ...variables, after })
+      found.push(...answer.issues.nodes)
+      after = answer.issues.pageInfo.hasNextPage ? answer.issues.pageInfo.endCursor : null
+    } while (after !== null)
+    return { ...answer, found }
+  }
+  /** `null` for a repository that is lost. Any other problem is worth another try, so it rejects. */
+  const unlessLost = <T>(answer: Promise<T>): Promise<T | null> =>
+    answer.catch((reason: unknown) => {
+      if (reason instanceof Lost) return null
+      throw reason
+    })
+
+  let sources: Source[] = []
+  /** What GitHub said last, by id, in its order. */
+  let copy = new Map<string, GithubIssue>()
+  let readAllAt = 0
+  /**
+   * For each repository, by its id. The next look starts at the last change it has read. A change
+   * made here does not count: someone else can have changed something right before it.
+   */
+  let readUpTo: ReadonlyMap<string, { repo: string; since: string }> = new Map()
+  /** After a change made here, the copy already has it. */
+  let isFresh = false
+
+  const hasRead = (issues: readonly GithubIssue[]) => {
+    for (const issue of issues) {
+      const last = readUpTo.get(repoOf(issue))
+      if (last && issue.updatedAt > last.since) last.since = issue.updatedAt
+    }
+  }
+
+  const readAll = async (repos: readonly Repo[]) => {
+    // `null` is an issue in a repository that this person cannot see.
+    type Found = GithubIssue & { subIssues: { nodes: (GithubIssue | null)[] } }
+    const at = now().getTime()
+    const answers = await Promise.all(
+      repos.map(async (repo) => {
+        const answer = await unlessLost(issuesOf<Found>(repo.name, PROJECTS))
+        // Someone else can have taken the name of a repository that is gone.
+        return answer && String(answer.databaseId) === repo.id ? answer : null
+      }),
+    )
+    const issues = answers.flatMap((answer) =>
+      (answer?.found ?? []).flatMap(({ subIssues, ...project }) => [
+        project,
+        ...subIssues.nodes.filter((one) => one !== null),
+      ]),
+    )
+    sources = repos.map((repo, index) => {
+      const answer = answers[index]
+      // By its new name, when it has one.
+      const name = answer?.nameWithOwner ?? repo.name
+      return sourceFrom({ ...repo, name }, answer?.viewerPermission ?? null, !answer)
+    })
+    // Older changes are in what it has just read. The clock of this computer can be a few minutes off.
+    const since = new Date(at - READ_ALL_MS).toISOString()
+    readUpTo = new Map([
+      ...issues.map(({ repository: { databaseId, nameWithOwner: repo } }) => {
+        return [String(databaseId), { repo, since }] as const
+      }),
+      ...sources
+        .filter(({ isLost }) => !isLost)
+        .map(({ id, name: repo }) => [id, { repo, since }] as const),
+    ])
+    hasRead(issues)
+    copy = new Map(issues.map((issue) => [idOf(issue), issue]))
+    readAllAt = at
+  }
+  /** A project counts in the repositories that someone chose. Its issues can be in any. */
+  const isProject = (issue: GithubIssue) =>
+    hasLabel(issue, PROJECT) && sources.some(({ id }) => id === repoOf(issue))
+  const isWork = (issue: GithubIssue) =>
+    isProject(issue) || (issue.parent !== null && copy.has(idOf(issue.parent)))
+  const readChanges = async (repos: readonly Repo[]) => {
+    const answers = await Promise.all(
+      [...readUpTo.values()].map(({ repo, since }) =>
+        unlessLost(issuesOf<GithubIssue>(repo, CHANGED, { since })),
+      ),
+    )
+    const changed = answers.flatMap((answer) => answer?.found ?? [])
+    // A new project can come with issues that did not change.
+    const isNewProject = (issue: GithubIssue) => {
+      const known = copy.get(idOf(issue))
+      return isProject(issue) && !(known && isProject(known))
+    }
+    if (answers.includes(null) || changed.some(isNewProject)) await readAll(repos)
+    else {
+      hasRead(changed)
+      for (const issue of changed) {
+        if (isWork(issue)) copy.set(idOf(issue), issue)
+        else copy.delete(idOf(issue))
+      }
+    }
+  }
+
+  const getKeyOf = (): KeyOf => {
+    const names = new Set([
+      ...sources.map(({ name }) => name),
+      ...[...copy.values()].map(({ repository }) => repository.nameWithOwner),
+    ])
+    return ({ number, repository: { nameWithOwner } }) =>
+      `${names.size < 2 ? '' : shortName(nameWithOwner, names)}#${number}`
+  }
+
+  const recordHistory = async (issues: readonly GithubIssue[]): Promise<History> => {
+    const history = await savedHistory.load()
+    const next = { ...history }
+    for (const issue of issues) {
+      const id = idOf(issue)
+      const before = next[id] ?? []
+      const last = before.at(-1) ?? { at: '', to: 'todo' }
+      const change = { at: issue.closedAt ?? issue.updatedAt, to: statusOf(issue) }
+      // An older one is what another window has seen since.
+      if (change.to !== last.to && change.at >= last.at) next[id] = [...before, change]
+    }
+    if (JSON.stringify(next) === JSON.stringify(history)) return history
+    await savedHistory.save(next)
+    return next
+  }
+
+  const keep = (issue: GithubIssue): GithubIssue => {
+    copy.set(idOf(issue), issue)
+    isFresh = true
+    return issue
+  }
+  const githubIssueWith = (id: string): GithubIssue => {
+    const issue = copy.get(id)
+    if (!issue) throw new Error(`There is no issue ${id} here`)
+    return issue
+  }
+  const nameOfRepo = (id: string): string => {
+    const name = readUpTo.get(id)?.repo
+    if (name === undefined) throw new Error(`There is no repository ${id} here`)
+    return name
+  }
+
+  const setups = new Map<string, Promise<Setup>>()
+  const getSetup = (repoId: string): Promise<Setup> => {
+    const known = setups.get(repoId)
+    if (known) return known
+    const setup = ask<Setup>(nameOfRepo(repoId), SETUP).catch((reason: unknown) => {
+      setups.delete(repoId)
+      throw reason
+    })
+    setups.set(repoId, setup)
+    return setup
+  }
+  /** The first time someone needs one of the two labels, it may not exist yet. */
+  const labelId = async (
+    repoId: string,
+    label: typeof PROJECT | typeof BLOCKED,
+  ): Promise<string> => {
+    const { id: repositoryId, ...labels } = await getSetup(repoId)
+    const known = labels[label]
+    if (known) return known.id
+    const input = { repositoryId, name: label, color: label === PROJECT ? '0a7480' : 'b3261e' }
+    const { createLabel } = await send<{ createLabel: { label: { id: string } } }>(NEW_LABEL, {
+      input,
+    })
+    setups.delete(repoId)
+    return createLabel.label.id
+  }
+  const statusId = async (repoId: string, to: Exclude<Status, 'blocked'>): Promise<string> => {
+    const { planningStatuses } = await getSetup(repoId)
+    const inCategory = (category: string) =>
+      planningStatuses.nodes.filter((one) => one.category.name === category)
+    const started = inCategory('Started')
+    const found = {
+      todo: inCategory('Planned')[0],
+      'in-progress': started.find((one) => !isReview(one)),
+      'in-review': started.find(isReview),
+      done: inCategory('Completed')[0],
+    }[to]
+    if (!found) {
+      // Someone may add one now.
+      setups.delete(repoId)
+      throw new Refusal(`${nameOfRepo(repoId)} has no status in GitHub for “${STATUS_LABELS[to]}”.`)
+    }
+    return found.id
+  }
+
+  /**
+   * GitHub can have several statuses for one of the five here, such as Backlog and Todo. So this is
+   * the one that each issue had, by its id, for when it goes back.
+   */
+  const before = new Map<string, Partial<Record<Status, string>>>()
+  const remember = (issue: GithubIssue) => {
+    if (!issue.status) return
+    const id = idOf(issue)
+    before.set(id, { ...before.get(id), [statusOf(issue)]: issue.status.id })
+  }
+  /** The same for the projects that someone delivers here, and for whatever someone cancels here. */
+  const delivered = new Map<string, string>()
+  const canceled = new Map<string, string>()
+  const statusIdFor = async (issue: GithubIssue, to: Status): Promise<string> => {
+    // The label says that it is blocked, so it keeps the status it has.
+    if (to === 'blocked' && issue.state === 'OPEN' && issue.status) return issue.status.id
+    return (
+      before.get(idOf(issue))?.[to] ??
+      (await statusId(repoOf(issue), to === 'blocked' ? 'in-progress' : to))
+    )
+  }
+
+  /** By their id. */
+  const people = new Map<string, Person>()
+  const meet = (users: readonly User[]): Person[] => {
+    const met = users.map(personFrom)
+    for (const person of met) people.set(person.id, person)
+    return met
+  }
+  const search = async (repo: string, text: string): Promise<User[]> => {
+    const { assignableUsers } = await ask<{ assignableUsers: { nodes: User[] } }>(repo, PEOPLE, {
+      text,
+    })
+    return assignableUsers.nodes
+  }
+  /**
+   * Who can get an issue, and where: "repository person", or "issue person" for someone who had that
+   * one. Someone who only commented on an issue can get that one, and no other.
+   */
+  const hasAccess = new Set<string>()
+  /**
+   * GitHub says nothing when it cannot assign someone, and takes away the person who had the issue.
+   * So this has to know before.
+   */
+  const assignees = async (
+    repoId: string,
+    id: string | null,
+    issue?: GithubIssue,
+  ): Promise<string[]> => {
+    if (id === null) return []
+    const both = `${repoId} ${id}`
+    if (!hasAccess.has(both) && !(issue && hasAccess.has(`${idOf(issue)} ${id}`))) {
+      let person = people.get(id)
+      if (!person) {
+        const { node } = await send<{ node: Omit<User, 'id'> | null }>(LOGIN, { id })
+        ;[person] = node ? meet([{ ...node, id }]) : []
+      }
+      const repo = nameOfRepo(repoId)
+      const found = person ? await search(repo, person.handle ?? '') : []
+      if (found.every((user) => user.id !== id)) {
+        const href = sources.find((source) => source.id === repoId)?.addPeopleUrl ?? null
+        throw new Refusal(
+          `${person?.name ?? 'This person'} has no access to ${repo}, so they cannot get work there.`,
+          href === null ? undefined : { text: 'Give them access', href },
+        )
+      }
+      hasAccess.add(both)
+    }
+    return [id]
+  }
+
+  const create = async (repoId: string, input: Record<string, unknown>): Promise<GithubIssue> => {
+    const { id: repositoryId } = await getSetup(repoId)
+    const { createIssue } = await send<{ createIssue: { issue: GithubIssue } }>(CREATE, {
+      input: { repositoryId, statusId: await statusId(repoId, 'todo'), ...input },
+    })
+    return keep(createIssue.issue)
+  }
+  const update = async (
+    issue: GithubIssue,
+    input: Record<string, unknown>,
+  ): Promise<GithubIssue> => {
+    const { updateIssue } = await send<{ updateIssue: { issue: GithubIssue } }>(UPDATE, {
+      input: { id: issue.id, ...input },
+    })
+    return keep(updateIssue.issue)
+  }
+  const saveDates = async (issue: GithubIssue, fields: ProjectDates[string]): Promise<void> => {
+    const [dates, history] = await Promise.all([savedDates.load(), savedHistory.load()])
+    const id = idOf(issue)
+    const { startOn, ...others } = { ...dates[id], ...fields }
+    // Without a start, it starts when someone starts it in GitHub. When that has happened, someone
+    // can still say here that it has not.
+    const isChosen = startOn !== undefined && (startOn ?? startedOn(issue, history)) !== null
+    await savedDates.save({
+      ...dates,
+      [id]: isChosen ? { ...others, startOn } : others,
+    })
+    isFresh = true
+  }
+
+  const saveWithImages = (
+    issue: GithubIssue,
+    part: 'comment' | 'description',
+    text: string,
+    images: readonly NewImage[],
+  ): Promise<void> => {
+    const large = images.find(({ file }) => file.size > MAX_IMAGE_MB * 1024 * 1024)
+    if (large)
+      throw new Refusal(
+        `“${large.file.name}” is larger than the ${MAX_IMAGE_MB} MB that GitHub takes.`,
+      )
+    const files = images.map(({ address, file }, index) => {
+      const [, kind = 'png'] = /^image\/([a-z]+)/.exec(file.type) ?? []
+      return { address, file, name: `image-${index + 1}.${kind}` }
+    })
+    const named = files.reduce(
+      (all, { address, name }) => all.replaceAll(address, `./${name}`),
+      text,
+    )
+    const { number, repository } = issue
+    return attach({ repo: repository.nameWithOwner, number, part, text: named }, files)
+  }
+
+  /** A description with new images goes with them, in `saveImages`. */
+  const bodyFor = (description: string | undefined, images: readonly NewImage[]) =>
+    description !== undefined && images.length === 0 ? { body: description } : {}
+  const saveImages = async (
+    issue: GithubIssue,
+    description: string | undefined,
+    images: readonly NewImage[],
+  ) => {
+    if (description === undefined || images.length === 0) return
+    await saveWithImages(issue, 'description', description, images)
+    // The copy does not have the new addresses.
+    isFresh = false
+  }
+
+  return {
+    ...GITHUB,
+    load: async () => {
+      const repos = await savedRepos.load()
+      const isOther =
+        repos.length !== sources.length || repos.some(({ id }, index) => id !== sources[index]?.id)
+      if (isOther || now().getTime() - readAllAt > READ_ALL_MS) await readAll(repos)
+      else if (!isFresh) await readChanges(repos)
+      isFresh = false
+
+      const issues = [...copy.values()].filter((issue) => !isLeftOut(issue))
+      // The oldest first, whichever repository they are in.
+      const projects = issues
+        .filter(isProject)
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
+      const projectIds = new Set(projects.map(idOf))
+      const work = issues.flatMap((issue) => {
+        const projectId = issue.parent && idOf(issue.parent)
+        return projectId !== null && projectIds.has(projectId) && !projectIds.has(idOf(issue))
+          ? [{ issue, projectId }]
+          : []
+      })
+      const all = [...projects, ...work.map(({ issue }) => issue)]
+      const [history, dates] = await Promise.all([recordHistory(all), savedDates.load()])
+      for (const issue of all) {
+        const assignee = assigneeOf(issue)
+        if (assignee !== null) hasAccess.add(`${idOf(issue)} ${assignee}`)
+      }
+      const met = meet(all.flatMap(({ assignees: { nodes } }) => nodes))
+      const keyOf = getKeyOf()
+      return {
+        projects: projects.map((project) => projectFrom(project, keyOf(project), dates, history)),
+        issues: work.map(({ issue, projectId }) =>
+          issueFrom(issue, keyOf(issue), projectId, history),
+        ),
+        people: [...new Map(met.map((person) => [person.id, person])).values()],
+        sources,
+      }
+    },
+    findPeopleBy: 'Name or GitHub username',
+    profileOf: (handle) => {
+      const url = `https://github.com/${encodeURIComponent(handle)}`
+      return { url, imageUrl: `${url}.png?size=96` }
+    },
+    findPeople: async (text) => {
+      const open = sources.filter(({ isLost }) => !isLost)
+      const answers = await Promise.all(
+        open.map(async ({ id, name }) => {
+          const users = (await unlessLost(search(name, text))) ?? []
+          for (const user of users) hasAccess.add(`${id} ${user.id}`)
+          return meet(users)
+        }),
+      )
+      return [...new Map(answers.flat().map((person) => [person.id, person])).values()]
+    },
+    createProject: async (sourceId, { title, ownerId, startOn, dueOn }) => {
+      const issue = await create(sourceId, {
+        title,
+        assigneeIds: await assignees(sourceId, ownerId),
+        labelIds: [await labelId(sourceId, PROJECT)],
+      })
+      const dates = { startOn, dueOn }
+      await saveDates(issue, dates)
+      return projectFrom(issue, getKeyOf()(issue), { [idOf(issue)]: dates }, {})
+    },
+    updateProject: async (id, { title, description, ownerId, ...dates }, images = []) => {
+      const issue = githubIssueWith(id)
+      const repoId = repoOf(issue)
+      const { finishedOn } = dates
+      const isFinished = finishedOn != null
+      const isMoved = finishedOn !== undefined && isFinished !== (issue.state === 'CLOSED')
+      const input = {
+        ...(title !== undefined && { title }),
+        ...bodyFor(description, images),
+        ...(ownerId !== undefined && { assigneeIds: await assignees(repoId, ownerId, issue) }),
+        ...(isMoved && {
+          statusId: isFinished
+            ? await statusId(repoId, 'done')
+            : (delivered.get(id) ?? (await statusId(repoId, 'in-progress'))),
+        }),
+      }
+      const latest = Object.keys(input).length > 0 ? await update(issue, input) : issue
+      if (isMoved && isFinished && issue.status) delivered.set(id, issue.status.id)
+      await saveImages(issue, description, images)
+      if (Object.keys(dates).length === 0) return
+      const closedOn = latest.closedAt === null ? null : toDay(latest.closedAt)
+      await saveDates(latest, {
+        ...dates,
+        ...(finishedOn !== undefined && {
+          finishedOn: finishedOn === closedOn ? null : finishedOn,
+        }),
+      })
+    },
+    createIssue: async (projectId, { title, assigneeId, sourceId }) => {
+      const issue = await create(sourceId, {
+        title,
+        parentIssueId: githubIssueWith(projectId).id,
+        assigneeIds: await assignees(sourceId, assigneeId),
+      })
+      return issueFrom(issue, getKeyOf()(issue), projectId, {})
+    },
+    updateIssue: async (id, { title, description, assigneeId }, images = []) => {
+      const issue = githubIssueWith(id)
+      const input = {
+        ...(title !== undefined && { title }),
+        ...bodyFor(description, images),
+        ...(assigneeId !== undefined && {
+          assigneeIds: await assignees(repoOf(issue), assigneeId, issue),
+        }),
+      }
+      if (Object.keys(input).length > 0) await update(issue, input)
+      await saveImages(issue, description, images)
+    },
+    moveIssue: async (id, to) => {
+      const issue = githubIssueWith(id)
+      const wasBlocked = hasLabel(issue, BLOCKED)
+      const isBlocked = to === 'blocked'
+      const { updateIssue } = await send<{ updateIssue: { issue: GithubIssue } }>(MOVE, {
+        id: issue.id,
+        status: await statusIdFor(issue, to),
+        labels: isBlocked || wasBlocked ? [await labelId(repoOf(issue), BLOCKED)] : [],
+        isBlocked,
+        wasBlocked: wasBlocked && !isBlocked,
+      })
+      remember(issue)
+      keep(updateIssue.issue)
+    },
+    cancel: async (id) => {
+      const issue = githubIssueWith(id)
+      const { closeIssue } = await send<{ closeIssue: { issue: GithubIssue } }>(CANCEL, {
+        id: issue.id,
+      })
+      if (issue.status) canceled.set(id, issue.status.id)
+      keep(closeIssue.issue)
+    },
+    restore: async (id) => {
+      const issue = githubIssueWith(id)
+      await update(issue, { statusId: canceled.get(id) ?? (await statusId(repoOf(issue), 'todo')) })
+    },
+    remove: async (id) => {
+      await send(DELETE, { id: githubIssueWith(id).id })
+      copy.delete(id)
+      isFresh = true
+    },
+    loadDetails: async (id, count) => {
+      type Found = {
+        id: string
+        body: string
+        bodyHTML: string
+        createdAt: string
+        viewerDidAuthor: boolean
+        viewerCanUpdate: boolean
+        author: { login: string; name?: string | null } | null
+      }
+      const { number, repository, body: description } = githubIssueWith(id)
+      type Before = {
+        totalCount: number
+        pageInfo: { hasPreviousPage: boolean; startCursor: string | null }
+        nodes: Found[]
+      }
+      const comments: Found[] = []
+      let page: { bodyHTML: string; comments: Before }
+      let before: string | null = null
+      do {
+        const { issue }: { issue: typeof page } = await ask(repository.nameWithOwner, COMMENTS, {
+          number,
+          // GitHub gives a hundred at a time.
+          count: Math.min(count - comments.length, 100),
+          before,
+        })
+        page = issue
+        comments.unshift(...page.comments.nodes)
+        before = page.comments.pageInfo.startCursor
+      } while (page.comments.pageInfo.hasPreviousPage && comments.length < count)
+      const texts = [{ body: description, bodyHTML: page.bodyHTML }, ...comments]
+      return {
+        older: page.comments.totalCount - comments.length,
+        comments: comments.map(({ id: commentId, author, ...one }) => ({
+          id: commentId,
+          // GitHub calls someone who is gone a ghost.
+          author: author?.name ?? author?.login ?? 'ghost',
+          // Only a person has a name there, which can be empty.
+          authorHandle: author?.name === undefined ? null : author.login,
+          isMine: one.viewerDidAuthor,
+          canCheck: one.viewerCanUpdate,
+          at: one.createdAt,
+          text: one.body,
+        })),
+        imageUrls: Object.fromEntries(
+          texts.flatMap(({ body, bodyHTML }) => imageUrlsIn(body, bodyHTML)),
+        ),
+        tagged: texts.flatMap(({ bodyHTML }) => taggedIn(bodyHTML)),
+      }
+    },
+    addComment: async (id, text, images = []) => {
+      const issue = githubIssueWith(id)
+      if (images.length > 0) await saveWithImages(issue, 'comment', text, images)
+      else await send(COMMENT, { input: { subjectId: issue.id, body: text } })
+    },
+    updateComment: async (_, id, text) => {
+      await send(EDIT_COMMENT, { input: { id, body: text } })
+    },
+  }
+}

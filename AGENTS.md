@@ -1,0 +1,94 @@
+# Working on this project
+
+For coding agents and people. [README.md](README.md) says what the tool is for, and [SPEC.md](SPEC.md) says how it must behave.
+
+## Before you finish
+
+- `npm run check` must pass: formatting, lint, types, unused code, and tests. `npm run format` fixes the formatting.
+- When a rule, a number, or a concept changes, change `SPEC.md` in the same commit. If the code and the spec disagree, one of them is a bug: find out which before you change either.
+- Look at any screen you changed, in light and dark, at desktop and phone width.
+
+## Where things go
+
+| You are changing                                                          | Look in                                         |
+| ------------------------------------------------------------------------- | ----------------------------------------------- |
+| A concept or its fields                                                   | `src/core/model.ts`                             |
+| The suggested schedule                                                    | `src/core/schedule.ts`                          |
+| Support turns                                                             | `src/core/support.ts`                           |
+| How long work takes, and when people are busy                             | `src/core/calendar.ts`                          |
+| Who has no project or too many, and the expected finish with time off     | `src/core/staffing.ts`                          |
+| The defaults of a team, and its people                                    | `src/core/team.ts`                              |
+| Progress, and the expected finish at its pace                             | `src/core/progress.ts`                          |
+| Warnings, and how a period is going                                       | `src/core/signals.ts`                           |
+| What the board shows, and for how long                                    | `src/core/board.ts`                             |
+| Priorities, project states, dates                                         | `src/core/planning.ts`                          |
+| Which periods there are, and their names                                  | `src/core/periods.ts`                           |
+| What moving a bar does                                                    | `src/core/moving.ts`                            |
+| What an adapter must do                                                   | `src/ports.ts`                                  |
+| The demo                                                                  | `src/adapters/sample/data.ts`                   |
+| Projects and issues in GitHub, and their history                          | `src/adapters/github/tracker.ts`                |
+| Which repositories there are, and which ones someone chose                | `src/adapters/github/sources.ts`                |
+| The plan of any adapter, over a few saved lists                           | `src/adapters/planStore.ts`                     |
+| What runs on the computer to ask GitHub, and to keep the plan             | `src/adapters/github/server.ts`                 |
+| Loading, saving, and undo                                                 | `src/ui/useWorkspace.ts`                        |
+| Links                                                                     | `src/ui/route.ts`                               |
+| The team and period on screen                                             | `src/ui/useSelection.ts`                        |
+| What a browser remembers about a screen                                   | `src/ui/useRemembered.ts`                       |
+| Which dialog is open                                                      | `src/ui/useDialog.ts`                           |
+| The two groupings of the timeline                                         | `src/ui/ByPriority.tsx`, `src/ui/ByPerson.tsx`  |
+| A bar, and how it is dragged                                              | `src/ui/ProjectBar.tsx`, `src/ui/useBarDrag.ts` |
+| Finding people in the tracker                                             | `src/ui/PersonFinder.tsx`                       |
+| The search field for people and sources                                   | `src/ui/Finder.tsx`                             |
+| The page with the sources                                                 | `src/ui/SourcesView.tsx`                        |
+| What is on the board, and its filters                                     | `src/ui/BoardView.tsx`                          |
+| The rows, columns, and cards of the board                                 | `src/ui/Lanes.tsx`                              |
+| A list to choose several from                                             | `src/ui/Choices.tsx`                            |
+| An issue, in a dialog or on its page, and adding one                      | `src/ui/IssueDialog.tsx`                        |
+| The description and the comments of a project or an issue                 | `src/ui/Texts.tsx`                              |
+| Canceling and deleting a project or an issue                              | `src/ui/Removal.tsx`                            |
+| Writing a description or a comment                                        | `src/ui/TextEditor.tsx`                         |
+| The start of a long text, with “Show more”                                | `src/ui/Fold.tsx`                               |
+| Tagging people with "@"                                                   | `src/ui/TagList.tsx`                            |
+| Who someone is, after a click on their name                               | `src/ui/PersonCard.tsx`                         |
+| What formatting there is, and how it becomes Markdown                     | `src/ui/formatting.ts`                          |
+| Texts that are not saved yet                                              | `src/ui/drafts.ts`                              |
+| A control that several screens use                                        | `src/ui/parts.tsx`                              |
+| A change to a plan that takes several saves, or that several screens make | `src/ui/planChanges.ts`                         |
+| Light and dark                                                            | `src/ui/ThemeSwitch.tsx`                        |
+| Colors and layout                                                         | `src/style.css`, with its variables at the top  |
+
+## Rules that keep it simple
+
+- **Rules live in `src/core`.** It imports nothing from outside its folder. A screen asks the core and shows the answer. Lint checks the imports.
+- **Screens never know the adapter.** They get `Services` and nothing else. Lint checks this too.
+- **`today` is always passed in,** so tests can choose the day. It comes from `Services`.
+- **Days are text** (`2026-03-31`), compared with `<` and `>`. Lint keeps `Date` out of the core and the screens, except in `src/core/day.ts`. An adapter turns a tracker's timestamp into a day with `dayOf`. Only a comment, and when an issue was added, keep their timestamp too, to show the time.
+- **A project and an issue have an id and a key.** Plans, links, and changes use the id. The key is only for showing.
+- **People are ids.** Turn one into a name only when showing it, with `nameOf`.
+- **What the tool chose is marked** in `plan.suggested`. It is how the next suggestion knows what a person has changed, also in the tracker. `planChanges.ts` writes it, and so does the project page, when it fills in an end date or takes the one the tool offers.
+- **Periods that nobody has used are not stored.** `allPeriods` works them out, and `useWorkspace.ts` stores one right before something is saved in it.
+- **A change that someone can fix is a `Refusal`.** An adapter throws one, with a sentence and a link, and the screen shows it. A new issue that is not saved is one too, to say which.
+- **Saving goes through `run`** in `useWorkspace.ts`. It queues changes, reloads, shows the message, and offers the undo. Send only the fields that changed. It also looks every minute for what others changed.
+- **No new dependency** without a strong reason. Prefer what the browser already does. The editor is the one exception so far, because browsers have none: it more than doubles the size of the page.
+
+## Style
+
+- Strict TypeScript, with no `any` and no disabled lint rules in the code. An exception goes in `eslint.config.ts`, with its reason. Cast only where a library's own types are too loose.
+- Comment on what the code cannot say: why a rule exists, or what a value means. Skip the rest.
+- Text on screen is plain and short, for someone who has never read the spec. Dates and numbers are rounded.
+- Test the core with small, exact cases, built with `src/core/testing.ts`. The tests in `src/ui` use the real app the way a person does, for what the core cannot cover. There is one file for each screen, and `src/ui/testing.tsx` opens the app for them.
+
+## Known limits
+
+These matter with a slow tracker, and are harmless with sample data:
+
+- Text typed while another change is being saved can be lost.
+- A comment that fails to save after someone opened its issue again, or on the full page, is not in the field there. It is after the next time.
+- The last one to save a description or a comment wins, also over a change that came while an editor was open, or in the minute before someone checked an item of it.
+- Only moving an issue, giving it to someone, canceling or deleting an issue or a project, checking an item of a checklist, and editing a comment show at once. Other changes show once they are saved.
+- With GitHub, two tabs that save the plan at the same moment can undo each other.
+- A project that someone transfers to another repository in GitHub gets another id, and loses its plan here.
+- When an undo cannot be saved, its button is gone.
+- Adding a project takes two saves, one in the tracker and one in the plan. If the second fails, the project is in the backlog.
+- Using a suggested schedule takes several saves. If one fails, the rest is not saved, and the project it stopped at can look as if a person had planned it. Clear its dates, then suggest again.
+- Only the tracker knows whether a project is finished, or was canceled. While a source is removed or cannot be read, those count as hidden too, and nothing says so for what an earlier period left unfinished. When a repository is gone for good, this lasts until the periods with its projects are over.
