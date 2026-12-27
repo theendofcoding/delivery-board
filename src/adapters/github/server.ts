@@ -1,12 +1,13 @@
 /**
- * The part that runs on your computer, in `npm run dev`. It passes questions on to GitHub with the
- * `gh` program, which signs them, so this tool never sees a password or a token. It also keeps the
- * plan in files, in a folder that git ignores.
+ * The part that is not in the browser: on your computer in `npm run dev`, or on the private server of
+ * a team in `npm start`. It passes questions on to GitHub with the `gh` program, which signs them, so
+ * this tool never reads a password or a token. It also keeps the plan in files, in a folder that git
+ * ignores.
  */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import type { IncomingMessage } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Plugin } from 'vite'
@@ -81,7 +82,9 @@ const saveWithImages = async (request: string): Promise<string> => {
   }
 }
 
-export const githubServer = (folder = join('.data', 'github')): Plugin => {
+type Handler = (request: IncomingMessage, response: ServerResponse, next: () => void) => void
+
+const handlerFor = (folder: string): Handler => {
   const answerTo = async (request: IncomingMessage): Promise<string> => {
     if (request.url === '/github') return askGitHub(await bodyOf(request))
     if (request.url === '/images') return saveWithImages(await bodyOf(request))
@@ -101,32 +104,56 @@ export const githubServer = (folder = join('.data', 'github')): Plugin => {
     await rename(draft, file)
     return 'null'
   }
-  return {
-    name: 'github',
-    apply: 'serve',
-    configureServer: ({ middlewares }) => {
-      middlewares.use((request, response, next) => {
-        if (!/^\/(github|images|saved\/)/.test(request.url ?? '')) {
-          next()
-          return
-        }
-        const respond = (status: number, text: string) => {
-          response.writeHead(status, { 'content-type': 'application/json' }).end(text)
-        }
-        // Another website that is open in the same browser must not use this.
-        if (request.headers['sec-fetch-site'] !== 'same-origin') {
-          respond(403, 'null')
-          return
-        }
-        answerTo(request).then(
-          (text) => {
-            respond(200, text)
-          },
-          (reason: unknown) => {
-            respond(500, JSON.stringify(String(reason)))
-          },
-        )
-      })
-    },
+  return (request, response, next) => {
+    if (!/^\/(github|images|saved\/)/.test(request.url ?? '')) {
+      next()
+      return
+    }
+    const respond = (status: number, text: string) => {
+      response.writeHead(status, { 'content-type': 'application/json' }).end(text)
+    }
+    // Another website that is open in the same browser must not use this. Browsers only say where a
+    // question comes from over HTTPS, or on your own computer.
+    if (request.headers['sec-fetch-site'] !== 'same-origin') {
+      respond(403, 'null')
+      return
+    }
+    answerTo(request).then(
+      (text) => {
+        respond(200, text)
+      },
+      (reason: unknown) => {
+        respond(500, JSON.stringify(String(reason)))
+      },
+    )
   }
+}
+
+const FOLDER = join('.data', 'github')
+
+export const githubServer = (folder = FOLDER): Plugin => ({
+  name: 'github',
+  apply: 'serve',
+  configureServer: ({ middlewares }) => {
+    middlewares.use(handlerFor(folder))
+  },
+})
+
+/** Gives everyone who can reach it the same page and the same plan. It asks nobody who they are. */
+export const teamServer = (page: string, folder = FOLDER): Server => {
+  const handle = handlerFor(folder)
+  return createServer((request, response) => {
+    handle(request, response, () => {
+      const isPage = /^\/(\?.*)?$/.test(request.url ?? '')
+      const headers = {
+        'content-type': 'text/html; charset=utf-8',
+        // A browser looks for a new version each time.
+        'cache-control': 'no-cache',
+        // Another website must not show the board inside its own page, and trick people into clicks.
+        'content-security-policy': "frame-ancestors 'none'",
+      }
+      if (isPage) response.writeHead(200, headers).end(page)
+      else response.writeHead(404).end()
+    })
+  })
 }

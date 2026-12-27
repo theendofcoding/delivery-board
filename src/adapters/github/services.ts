@@ -1,4 +1,4 @@
-/** Projects and issues in GitHub, and the plan in files on this computer. See `server.ts`. */
+/** Projects and issues in GitHub, and the plan in files. See `server.ts`. */
 import { dayOf } from '../../core/day.ts'
 import { Refusal, type Services } from '../../ports.ts'
 import { createPlanStore, type Plans } from '../planStore.ts'
@@ -47,7 +47,7 @@ const attach: Attach = async (to, images) => {
     await call('/images', { method: 'POST', body: JSON.stringify({ ...to, files }) })
   } catch (reason) {
     if (String(reason).includes('unknown flag'))
-      throw new Refusal('To add images, first update the gh program on this computer.')
+      throw new Refusal('To add images, first update the gh program that this tool uses.')
     throw reason
   }
 }

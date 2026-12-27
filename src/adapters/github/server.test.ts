@@ -1,10 +1,11 @@
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { ViteDevServer } from 'vite'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import { githubServer } from './server.ts'
+import { githubServer, teamServer } from './server.ts'
 
 type Handler = (request: unknown, response: unknown, next: () => void) => void
 
@@ -59,6 +60,26 @@ it('keeps what it is given, also twice at once', async () => {
   await Promise.all([save('{"1":[]}'), save('{"1":[]}')])
   expect(await ask('/saved/history', 'same-origin')).toEqual({ status: 200, text: '{"1":[]}' })
   expect(await ask('/saved/plan', 'same-origin')).toEqual({ status: 200, text: 'null' })
+})
+
+it('gives a team its page and its plan', async () => {
+  const server = teamServer('<h1>Board</h1>', folder)
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const { port } = server.address() as AddressInfo
+  const page = await fetch(`http://127.0.0.1:${port}/`)
+  expect(page.headers.get('content-security-policy')).toBe("frame-ancestors 'none'")
+  const get = async (path: string, headers = {}) => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers })
+    return [response.status, await response.text()]
+  }
+  expect(await get('/')).toEqual([200, '<h1>Board</h1>'])
+  expect(await get('/?sample')).toEqual([200, '<h1>Board</h1>'])
+  expect(await get('/package.json')).toEqual([404, ''])
+  expect(await get('/saved/plan')).toEqual([403, 'null'])
+  expect(await get('/saved/plan', { 'sec-fetch-site': 'same-origin' })).toEqual([200, 'null'])
+  server.close()
 })
 
 it('gives images to the gh program as files, and removes them', async () => {

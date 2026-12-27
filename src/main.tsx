@@ -8,8 +8,9 @@ import { App } from './ui/App.tsx'
 const root = document.getElementById('app')
 if (!root) throw new Error('Missing #app element')
 
-/** The part that asks GitHub only runs in `npm run dev`. */
-const isGithub = import.meta.env.DEV && !new URLSearchParams(window.location.search).has('sample')
+/** Only `npm run dev` and `npm start` have the part that asks GitHub. */
+const hasServer = import.meta.env.DEV || import.meta.env.MODE === 'server'
+const isGithub = hasServer && !new URLSearchParams(window.location.search).has('sample')
 
 createRoot(root).render(
   <StrictMode>

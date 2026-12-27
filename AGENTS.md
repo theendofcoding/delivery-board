@@ -29,7 +29,7 @@ For coding agents and people. [README.md](README.md) says what the tool is for, 
 | Projects and issues in GitHub, and their history                          | `src/adapters/github/tracker.ts`                |
 | Which repositories there are, and which ones someone chose                | `src/adapters/github/sources.ts`                |
 | The plan of any adapter, over a few saved lists                           | `src/adapters/planStore.ts`                     |
-| What runs on the computer to ask GitHub, and to keep the plan             | `src/adapters/github/server.ts`                 |
+| What asks GitHub, and keeps the plan, on your computer or a server        | `src/adapters/github/server.ts`, `src/serve.ts` |
 | Loading, saving, and undo                                                 | `src/ui/useWorkspace.ts`                        |
 | Links                                                                     | `src/ui/route.ts`                               |
 | The team and period on screen                                             | `src/ui/useSelection.ts`                        |
@@ -56,6 +56,7 @@ For coding agents and people. [README.md](README.md) says what the tool is for, 
 | A change to a plan that takes several saves, or that several screens make | `src/ui/planChanges.ts`                         |
 | Light and dark                                                            | `src/ui/ThemeSwitch.tsx`                        |
 | Colors and layout                                                         | `src/style.css`, with its variables at the top  |
+| The icon of the tool                                                      | `src/icon.svg`                                  |
 
 ## Rules that keep it simple
 
@@ -86,7 +87,8 @@ These matter with a slow tracker, and are harmless with sample data:
 - A comment that fails to save after someone opened its issue again, or on the full page, is not in the field there. It is after the next time.
 - The last one to save a description or a comment wins, also over a change that came while an editor was open, or in the minute before someone checked an item of it.
 - Only moving an issue, giving it to someone, canceling or deleting an issue or a project, checking an item of a checklist, and editing a comment show at once. Other changes show once they are saved.
-- With GitHub, two tabs that save the plan at the same moment can undo each other.
+- With GitHub, two tabs or two people that save the plan at the same moment can undo each other.
+- On the server of a team, everyone uses one GitHub account. So anyone can edit a comment that someone else wrote here, and GitHub does not know who did what.
 - A project that someone transfers to another repository in GitHub gets another id, and loses its plan here.
 - When an undo cannot be saved, its button is gone.
 - Adding a project takes two saves, one in the tracker and one in the plan. If the second fails, the project is in the backlog.

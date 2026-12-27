@@ -1,8 +1,8 @@
 # Delivery Board
 
-A small planning and progress tool for software teams. It sits on top of the tracker you already have: your issues stay in Jira, Linear, or GitHub, and this tool adds the plan.
+A small planning and progress tool for software teams. It sits on top of the tracker you already have: your issues stay there, and this tool adds the plan.
 
-> **Status: early.** It runs on sample data, or on your computer with the issues of your GitHub repositories. Jira comes next.
+> **Status: early.** It works with GitHub today, on your computer or on a private server for a team, and with sample data anywhere. Jira and Linear are not connected yet, but it is [built so that they can be](#connect-another-tracker).
 
 ## Why
 
@@ -10,7 +10,7 @@ Trackers are good at keeping issues. They are less good at the questions a team 
 
 This tool answers them with as little process as possible. Put the projects in priority order, say about how many weeks each one takes, and count finished issues. No story points, no estimates in hours, no logged time. It says "project" and "issue", like Linear. [A small table](SPEC.md#what-other-tools-call-them) says what they are in your tracker.
 
-It puts into practice the process from the book [_The End of Coding_](https://theendofcoding.com), and it is meant to be copied and adapted.
+It puts into practice the process from the book [_The End of Coding_](https://theendofcoding.com). It also shows a point the book makes: when your tools are in the way, building your own takes days now, not months. One person and a coding agent built this one in a few days. So copy it, and [make it yours](#make-it-yours).
 
 ## What it answers
 
@@ -46,9 +46,27 @@ You need the [`gh`](https://cli.github.com) program, version 2.99 or later, sign
 
 Give the label `project` to an issue, and it is a project here. Its sub-issues are its issues, and they can be in other repositories. [SPEC.md](SPEC.md#github) says how the rest fits, and what GitHub does not know. Only people with access to one of the repositories can be added to your team.
 
-What you change here changes your issues. The plan stays on your computer, in the folder `.data`, which git ignores. So this is for one person, not yet for a team: two people do not see each other's plan. The history of statuses is there too, so keep that folder.
+What you change here changes your issues. The plan stays on your computer, in the folder `.data`, which git ignores. The history of statuses is there too, so keep that folder. To share one plan, see [the next section](#share-it-with-a-team).
 
-`gh` signs every question, so this tool never sees your password or token. It works with your whole GitHub access, so only use it with code you trust.
+`gh` signs every question, so this tool never reads your password or token. It works with your whole GitHub access, so only use it with code you trust.
+
+## Share it with a team
+
+`npm start` builds the page and serves it on port 3100. Everyone who opens it sees the same plan. It is for a private server, which needs Node.js, `npm install`, and `gh`, like your computer above. It also needs three things around it:
+
+- **Something that decides who gets in,** such as your VPN or a proxy with your company's sign-in. This tool has no sign-in, and never asks who someone is. Whoever can reach it can do anything its GitHub account can do.
+- **HTTPS.** Without it, a browser does not say which site a question comes from, and the server refuses to answer: you see "The plan could not be loaded". Your proxy usually does this part, also behind a VPN. Give the tool an address of its own, not a folder of another site, and let requests of up to 15 MB through, for images. HTTPS does not keep anyone out.
+- **A GitHub account of its own,** with write access to the repositories you plan with, and to nothing else. Sign `gh` in as the user that runs `npm start`, or set `GH_TOKEN`.
+
+By default, only programs on the same computer can reach it, which is right for a proxy next to it. When the proxy is on another machine or in another container, set `HOST`, such as `HOST=0.0.0.0`, and `PORT` if you need another one. Then let only the proxy reach that port: whoever reaches it directly skips the sign-in. Back up the folder `.data`.
+
+Know its limits first:
+
+- Every change and comment appears in GitHub under the name of that one account. So everyone can also edit the comments that others wrote here.
+- Everyone shares that account's hourly limit of questions to GitHub. Every tab in sight asks for changes each minute, so this is for one team with a few repositories. We have not tested it with a large team.
+- When two people save the plan in the same second, the last one can undo the other.
+
+A Claude artifact handles who gets in for you, but there it only runs on sample data today. The adapter that keeps the plan in the artifact's database, and reads your tracker through Claude's connectors, is not written yet.
 
 ## How it is built
 
@@ -59,6 +77,7 @@ src/
   adapters/   What implements them: sample data, and GitHub.
   ui/         The screens, in React. They know the core and the interfaces.
   main.tsx    Picks the adapter and starts the app.
+  serve.ts    The small server for a team.
 ```
 
 The screens use the browser's own controls (dialogs, selects, date fields) and one stylesheet, without a component library. At run time, it needs React, and [Tiptap](https://tiptap.dev) for the editor of descriptions and comments, with two packages that turn Markdown into its format and back.

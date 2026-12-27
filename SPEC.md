@@ -2,7 +2,7 @@
 
 "Delivery Board" is a working name.
 
-A small planning and progress tool that sits on top of a tracker (Jira, Linear, GitHub). The tracker keeps the issues. This tool keeps the plan, shows progress, and runs the team's weekly review.
+A small planning and progress tool that sits on top of a tracker (GitHub today, Jira planned, Linear possible). The tracker keeps the issues. This tool keeps the plan, shows progress, and runs the team's weekly review.
 
 It exists to show the process described in _The End of Coding_, and to be copied and adapted.
 
@@ -264,7 +264,7 @@ The description and the comments are formatted: bold, italic, code, links, headi
 - An image opens in a new tab with a click, in its full size.
 - **Cancel can be undone,** so it does not ask a second question. That includes a new comment.
 - An image from another website loads from there, in the browser of the reader.
-- **People change only their own comments,** apart from the items of a checklist. An image can be added to a new comment and to the description, but not to a comment that is already there.
+- **People change only their own comments,** apart from the items of a checklist. On the server of a team, everyone uses one account, so every comment written here counts as their own. An image can be added to a new comment and to the description, but not to a comment that is already there.
 - **A new issue has a window of its own,** the same one on the board and on the page of a project. For a known project, a title and Enter are enough. The rest, such as the description, is optional. “Add another” keeps the window open for the next one. When only the description cannot be saved, the issue is there, and the text waits in it.
 
 **The newest comment comes first,** right below the field for a new one, as in Jira. Most people open an issue to see what is new, and this tool is where they look first. The price is that a long conversation reads from the bottom up, and in another order than in GitHub. Five show at first, and a button loads the ones before them, twenty at a time.
@@ -283,15 +283,17 @@ Every page has its own link, so that back, forward, bookmarks, and shared links 
 
 - **Core:** plain TypeScript with no dependency on React, Claude, or any tracker. Holds the concepts, the schedule, progress, and signals. Tested.
 - **Three interfaces:** `Tracker` (issues and projects), `SourceStore` (which sources there are), and `PlanStore` (teams, periods, and the plan of each project). Everything outside the core goes through them.
-- **Adapters:** sample data, and GitHub for `npm run dev`. Then Jira through a Claude connector, with the plan in the artifact's database. Others later. One copy uses one tracker.
+- **Adapters:** sample data, and GitHub for `npm run dev` and `npm start`. Not written yet: Jira through a Claude connector, with the plan in the artifact's database. Others later. One copy uses one tracker.
 - **Screens:** React. They only know the core and the three interfaces.
 
-| Where it runs                            | Tracker                          | Plan                    |
-| ---------------------------------------- | -------------------------------- | ----------------------- |
-| Public demo                              | Sample data                      | Memory, reset on reload |
-| Claude artifact                          | The viewer's own Jira connection | The artifact's database |
-| Your computer, with `npm run dev`        | GitHub, through its `gh` program | Files                   |
-| Self-hosted (not planned, kept possible) | Jira API                         | Any database            |
+| Where it runs                                | Tracker                                 | Plan                                       |
+| -------------------------------------------- | --------------------------------------- | ------------------------------------------ |
+| Public demo, or a Claude artifact today      | Sample data                             | Memory, reset on reload                    |
+| Your computer, with `npm run dev`            | GitHub, through its `gh` program        | Files                                      |
+| A private server of a team, with `npm start` | The same, with one account for everyone | Files on the server, one plan for everyone |
+| Claude artifact (not written yet)            | The viewer's own Jira connection        | The artifact's database                    |
+
+The tool has no sign-in, on purpose. Who may open it is up to what it runs behind: the artifact, or the private network or proxy of a team. So the server only listens on its own computer unless someone says otherwise. No other website can show the page of that server inside its own. README.md says what a team needs around it.
 
 ### What a tracker has to offer
 
@@ -342,7 +344,7 @@ It looks when the page opens, when someone comes back to it, and every minute wh
 
 A project that someone starts in GitHub has started on that day, unless it has a start date here. Its dates are kept with the plan, because a repository does not always have date fields. Delivering a project closes its own issue in GitHub. Another day than today is only known here. An issue or a project has one person here: the first assignee. Giving it to someone else replaces all of its assignees.
 
-GitHub has no way to upload an image from its API, but its `gh` program does. So the images of a text go through a folder on this computer, which is removed right after. An image can have up to 10 MB. In a private repository, GitHub only shows an image from an address that expires after five minutes, so this tool asks for a new one in time.
+GitHub has no way to upload an image from its API, but its `gh` program does. So the images of a text go through a folder where that program runs, which is removed right after. An image can have up to 10 MB. In a private repository, GitHub only shows an image from an address that expires after five minutes, so this tool asks for a new one in time.
 
 With 4 projects and 16 issues, the board opened in 0.7 seconds, and a move was saved in 1.2 seconds (measured in December 2026). A large public repository answered in about 2 seconds for 100 issues.
 

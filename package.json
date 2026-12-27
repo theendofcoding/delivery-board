@@ -16,6 +16,7 @@
     "format:check": "prettier --check .",
     "knip": "knip",
     "lint": "eslint . --max-warnings 0",
+    "start": "vite build --mode server --outDir dist/server && node src/serve.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
