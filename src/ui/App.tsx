@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { currentPeriod } from '../core/periods.ts'
+import icon from '../icon.svg?inline'
 import type { Services } from '../ports.ts'
 import { BoardView, HIDE_DONE } from './BoardView.tsx'
 import { IssueDialog, IssuePage } from './IssueDialog.tsx'
@@ -302,7 +303,10 @@ const Page = ({
 }) => (
   <>
     <header className="top">
-      <strong>Delivery Board</strong>
+      <strong>
+        <img src={icon} alt="" />
+        Delivery Board
+      </strong>
       {bar}
       <p className="where">
         {about !== null && <small>{about}</small>}

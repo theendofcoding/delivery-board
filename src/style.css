@@ -228,6 +228,14 @@ input[type='checkbox'] {
   background: var(--band);
   color: #fff;
 }
+.top strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.top img {
+  width: 28px;
+}
 .top nav {
   display: flex;
   gap: 4px;
