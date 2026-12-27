@@ -29,6 +29,8 @@ type Fields = {
   stateReason?: string
   assignee?: string
   assigneeId?: string
+  /** As "ana/shop 2". `null` is one that this person cannot see. */
+  blockedBy?: (string | null)[]
 }
 
 const CATEGORIES: Record<string, string> = {
@@ -67,6 +69,12 @@ const issue = (number: number, fields: Fields = {}) => ({
       fields.assignee === undefined
         ? []
         : [{ id: fields.assigneeId ?? 'u1', login: fields.assignee, name: null }],
+  },
+  blockedBy: {
+    nodes: (fields.blockedBy ?? []).map((one) => {
+      const [repo, number] = (one ?? '').split(' ')
+      return one === null ? null : { number: Number(number), repository: placeOf(repo) }
+    }),
   },
 })
 type GithubIssue = Omit<ReturnType<typeof issue>, 'status'> & {
@@ -139,11 +147,14 @@ const answer = (name: string, variables: Record<string, unknown>): unknown => {
     const withIssues = projects.map((one) => ({
       ...one,
       subIssues: {
-        nodes: github.filter(
-          ({ parent }) =>
-            parent?.number === one.number &&
-            parent.repository.databaseId === one.repository.databaseId,
-        ),
+        nodes: github
+          .filter(
+            ({ parent }) =>
+              parent?.number === one.number &&
+              parent.repository.databaseId === one.repository.databaseId,
+          )
+          // The query does not ask for it there.
+          .map((issue) => ({ ...issue, blockedBy: undefined })),
       },
     }))
     return page(repo, withIssues, variables.after)
@@ -237,6 +248,19 @@ const answer = (name: string, variables: Record<string, unknown>): unknown => {
     }
     github = github.map((one) => (one.id === after.id ? after : one))
     return { closeIssue: { issue: after } }
+  }
+  if (name === 'Block' || name === 'Unblock') {
+    const before = github.find(({ id }) => id === variables.id)
+    const by = github.find(({ id }) => id === variables.by)
+    if (!before || !by) throw new Error('Unknown issue')
+    const others = before.blockedBy.nodes.filter((one) => one?.number !== by.number)
+    if (name === 'Block' && others.length < before.blockedBy.nodes.length)
+      throw new Error('Target issue has already been taken')
+    // GitHub does not count it as a change, so `updatedAt` stays.
+    const nodes = name === 'Block' ? [...others, by] : others
+    const after = { ...before, blockedBy: { nodes } }
+    github = github.map((one) => (one.id === after.id ? after : one))
+    return { changed: { issue: after } }
   }
   if (name === 'Delete') {
     github = github.filter(({ id }) => id !== variables.id)
@@ -978,4 +1002,35 @@ it('saves the description of a project, also with new images', async () => {
     part: 'description',
     text: '![a](./image-1.png)',
   })
+})
+
+it('makes a project wait for another one, also in another repository, and takes it back', async () => {
+  repos = [SHOP_REPO, API_REPO]
+  github = [project(1), project(2, { repo: API })]
+  const tracker = start()
+  await tracker.load()
+  const waiting = async () => (await tracker.load()).projects.map((one) => one.waitsForIds)
+  await tracker.setWaitsFor('10-1', '20-2', true)
+  expect(await waiting()).toEqual([['20-2'], []])
+  // GitHub refuses the same one twice, so it is not asked.
+  await tracker.setWaitsFor('10-1', '20-2', true)
+  await tracker.setWaitsFor('10-1', '20-2', false)
+  expect(await waiting()).toEqual([[], []])
+  await tracker.setWaitsFor('10-1', '20-2', false)
+  expect(names().filter((name) => name.endsWith('lock'))).toEqual(['Block', 'Unblock'])
+})
+
+it('knows what blocks a project that is the sub-issue of another one', async () => {
+  github = [project(1), project(2, { parent: 3, blockedBy: [`${SHOP} 1`] }), project(3)]
+  const { projects } = await start().load()
+  expect(projects.map(({ waitsForIds }) => waitsForIds)).toEqual([[], ['10-1'], []])
+})
+
+it('keeps what blocks a project and is not a project here', async () => {
+  github = [project(1, { blockedBy: [`${SHOP} 3`, null, `${SHOP} 2`] }), project(2), issue(3)]
+  const tracker = start()
+  const [first] = (await tracker.load()).projects
+  expect(first?.waitsForIds).toEqual(['10-3', '10-2'])
+  await tracker.setWaitsFor('10-1', '10-2', false)
+  expect((await tracker.load()).projects[0]?.waitsForIds).toEqual(['10-3'])
 })

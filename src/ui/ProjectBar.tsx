@@ -8,6 +8,7 @@ import { progressOn, progressShare } from '../core/progress.ts'
 import { healthOf, signalsFor } from '../core/signals.ts'
 import { bufferStartsOn, overloadsOf } from '../core/staffing.ts'
 import { timeOffOf } from '../core/team.ts'
+import { waitsFor } from '../core/waiting.ts'
 import {
   peopleText,
   planText,
@@ -16,8 +17,9 @@ import {
   signalText,
   spanText,
   startedText,
+  listOf,
 } from './parts.tsx'
-import { pauseTexts, shortTexts } from './planChanges.ts'
+import { pauseTexts, shortTexts, waitTexts } from './planChanges.ts'
 import { projectHref, focusNext } from './route.ts'
 import { positionIn, spanIn } from './timeline.tsx'
 import { barId, type BarDrag, type Draft, type Row } from './useBarDrag.ts'
@@ -227,6 +229,10 @@ export const ProjectBar = ({
     ...(elsewhere === null ? [] : [`planned in ${elsewhere}`]),
     kind === 'loose' ? 'not planned yet' : (dates ?? 'no end date'),
   ].join(', ')
+  /** Why its place is later than that of the others. */
+  const first = kind === 'loose' ? waitsFor(planned, workspace.projects) : []
+  const waits =
+    first.length === 0 ? '' : `. Waits for ${listOf(first.map((one) => `“${one.project.title}”`))}`
   /** What the color of its edge is about. */
   const why = signalsFor(planned, workspace)
     .map((one) => `. ${signalText(one, workspace.today)}`)
@@ -240,7 +246,7 @@ export const ProjectBar = ({
         href={projectHref(project.id)}
         style={style}
         draggable={false}
-        aria-label={`${project.title}, ${about}${why}`}
+        aria-label={`${project.title}, ${about}${waits}${why}`}
         {...(canMove && {
           'aria-describedby': row === undefined ? 'keys-dates' : 'keys-people',
           ...drag.handlersFor(planned, place, row),
@@ -262,7 +268,7 @@ export const ProjectBar = ({
       </a>
       <BarTip
         title={row === undefined ? project.title : barText(planned, period, row, workspace)}
-        about={`${sentence(about)}${why}`}
+        about={`${sentence(about)}${waits}${why}`}
         from={place.from}
         move={canMove && howToMove(kind === 'loose', row !== undefined)}
         {...{ period, top }}
@@ -334,6 +340,7 @@ export const draftText = (
       ...pauseTexts(draft.planned, workspace),
       ...away,
       ...shortTexts(draft.planned, workspace),
+      ...waitTexts(draft.planned, workspace),
       ...(period && dueOn !== null && dueOn !== before.project.dueOn && dueOn > period.endOn
         ? [`Ends after ${period.name}`]
         : []),

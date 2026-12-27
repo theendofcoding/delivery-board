@@ -21,7 +21,10 @@ import type {
 } from './core/model.ts'
 
 type IssueFields = Pick<Issue, 'title' | 'description' | 'assigneeId'>
-export type ProjectFields = Omit<Project, 'id' | 'key' | 'url' | 'sourceId' | 'canDelete'>
+export type ProjectFields = Omit<
+  Project,
+  'id' | 'key' | 'url' | 'sourceId' | 'canDelete' | 'waitsForIds'
+>
 
 /** A change that is not saved, for a reason that someone can do something about. Screens show it. */
 export class Refusal extends Error {
@@ -67,6 +70,11 @@ export type Tracker = {
     /** Those in the description. The adapter uploads them, and puts their new address in the text. */
     images?: readonly NewImage[],
   ) => Promise<void>
+  /**
+   * Makes a project wait for another one, or not anymore. When that is so already, nothing changes. The
+   * screens offer no circle, but a tracker may still refuse one.
+   */
+  setWaitsFor: (id: string, otherId: string, isWaiting: boolean) => Promise<void>
   /** As with a project, rejects with a `Refusal` when the assignee has no access there. */
   createIssue: (
     projectId: string,

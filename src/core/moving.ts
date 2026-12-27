@@ -3,6 +3,7 @@ import { commitmentsOf, finishOn, pausedOn, workdaysBetween, workdaysIn } from '
 import { addDays, isWorkday, earliest, latest, type Day, type Span } from './day.ts'
 import type { PlannedProject, Suggested, WholePlan } from './model.ts'
 import { choiceOf, setByPerson, withChoice, type Choice } from './schedule.ts'
+import { dayAfter, lastToEnd } from './waiting.ts'
 
 /** Dragging the bar, or only one of its ends, by this many days. Then who gives it to whom. */
 export type Move = {
@@ -39,14 +40,18 @@ const endFor = (planned: PlannedProject, startOn: Day, whole: WholePlan): Day | 
 /**
  * Where a project without a start is shown, for someone to drag it into place: right before the end
  * that is set, but inside its period, or else on the first day that is left after today, like a
- * suggested schedule. `null` when nobody said how long it takes.
+ * suggested schedule: after those it waits for, if they end in time. `null` when nobody said how long
+ * it takes.
  */
 export const placeToDragFrom = (planned: PlannedProject, whole: WholePlan): Span | null => {
   const { project, plan, period } = planned
   if (project.startOn !== null || project.finishedOn !== null || period === null) return null
   if (plan.durationWeeks === null) return null
-  const first = nearestWorkday(latest(addDays(whole.today, 1), period.startOn), 1)
-  if (first > period.endOn) return null
+  const soonest = nearestWorkday(latest(addDays(whole.today, 1), period.startOn), 1)
+  if (soonest > period.endOn) return null
+  const end = lastToEnd(planned, whole)?.end ?? null
+  const ready = end === null ? soonest : latest(soonest, dayAfter(end))
+  const first = ready > earliest(period.endOn, project.dueOn ?? period.endOn) ? soonest : ready
   if (project.dueOn === null) return { from: first, to: endFor(planned, first, whole) ?? first }
   if (project.dueOn < first) return null
   const workdays = workdaysIn(plan.durationWeeks, period.team.bufferShare)

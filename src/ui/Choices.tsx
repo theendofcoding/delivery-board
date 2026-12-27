@@ -8,6 +8,7 @@ export const Choices = ({
   label,
   all,
   choices,
+  countText,
   chosen: asked,
   onChoose,
 }: {
@@ -15,6 +16,8 @@ export const Choices = ({
   /** What it means when nothing is chosen, such as "Everyone". */
   all: string
   choices: readonly Choice[]
+  /** What the button says instead of the names, when the screen lists them below it. */
+  countText?: (count: number) => string
   chosen: readonly string[]
   /** `isMore` when the list was open and something in it had changed already. */
   onChoose: (ids: string[], isMore: boolean) => void
@@ -30,6 +33,9 @@ export const Choices = ({
   if (!isSame) setLast({ asked, chosen: asked })
   const chosen = isSame ? last.chosen : asked
   const names = choices.filter((one) => chosen.includes(one.id)).map(({ name }) => name)
+
+  const [first = all] = names
+  const said = names.length > 0 && countText ? countText(names.length) : first
 
   useEffect(() => {
     if (!isOpen) return
@@ -84,7 +90,8 @@ export const Choices = ({
   )
 
   return (
-    <div className="field choices" ref={ref}>
+    // It can have the focus, or a click on a name would give that to something around it, and close this.
+    <div className="field choices" ref={ref} tabIndex={-1}>
       <span id={`${id}-label`}>{label}</span>
       <button
         ref={buttonRef}
@@ -99,8 +106,8 @@ export const Choices = ({
         }}
       >
         <span id={`${id}-value`}>
-          <span>{names[0] ?? all}</span>
-          {names.length > 1 && <b>+{names.length - 1}</b>}
+          <span>{said}</span>
+          {names.length > 1 && !countText && <b>+{names.length - 1}</b>}
         </span>
       </button>
       {isOpen && (

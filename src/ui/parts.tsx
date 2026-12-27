@@ -28,6 +28,7 @@ import {
 } from '../core/model.ts'
 import type { Progress } from '../core/progress.ts'
 import type { Signal } from '../core/signals.ts'
+import type { Wait } from '../core/waiting.ts'
 import { supportOf, timeOffOf } from '../core/team.ts'
 import type { Finish, Overload, Shortage } from '../core/staffing.ts'
 import {
@@ -120,6 +121,24 @@ export const shortText = ({ needs, has, isOff, isOnSupport }: Shortage): string 
     : `${need} its dates leave only ${round(has)} because of ${others}`
 }
 
+/** "Jan 26", or "Jan 26 at best" for a day that comes from the pace and not from the plan. */
+export const endDayText = (day: Day, isAtBest: boolean, today: Day): string =>
+  `${formatDay(day, today)}${isAtBest ? ' at best' : ''}`
+
+/** What is wrong with a project that waits for another one, to go after its name. */
+export const waitText = (wait: Wait, today: Day, title = `“${wait.on.project.title}”`): string => {
+  switch (wait.problem) {
+    case 'circle':
+      return `waits in a circle with ${title}`
+    case 'started':
+      return `started before ${title} was delivered`
+    case 'no-end':
+      return `waits for ${title}, which has no end date`
+    case 'early':
+      return `starts before ${title} ends, ${endDayText(wait.until, wait.isAtBest, today)}`
+  }
+}
+
 export const signalText = (signal: Signal, today: Day): string => {
   switch (signal.kind) {
     case 'likely-late':
@@ -144,6 +163,8 @@ export const signalText = (signal: Signal, today: Day): string => {
       return shortText(signal)
     case 'ends-after-period':
       return 'Ends after the period'
+    case 'waits':
+      return sentence(waitText(signal.wait, today))
   }
 }
 

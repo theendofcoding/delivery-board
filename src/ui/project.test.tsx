@@ -1501,3 +1501,63 @@ it('folds a long description on the page of a project, and not in an issue', asy
   await open(issueHref(long?.id ?? ''), long?.title ?? '')
   expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
 })
+
+it('says what a project waits for, warns about the dates, and undoes it', async () => {
+  const [next, first] = ['Sign in with a passkey', 'File uploads on the new storage']
+  const { project } = await projectCalled(next)
+  const { project: other } = await projectCalled(first)
+  const user = await open(projectHref(project.id), next)
+  const waiting = async () => (await projectCalled(next)).project.waitsForIds
+  const button = () => screen.getByRole('button', { name: /^Waits for/ })
+  expect(button().textContent).toBe('No other project')
+  await user.click(button())
+  // On its name, where people click.
+  await user.click(screen.getByText(first, { selector: 'label *' }))
+  await screen.findByText(
+    new RegExp(`^“${next}” now waits for “${first}”\\. It starts before that ends, `),
+  )
+  expect(await waiting()).toEqual([other.id])
+  screen.getByRole('link', { name: first })
+  screen.getByText(new RegExp(`^Starts before “${first}” ends, `), { selector: '.signals li' })
+  await user.click(screen.getByRole('button', { name: 'Undo', hidden: true }))
+  await waitFor(async () => {
+    expect(await waiting()).toEqual([])
+  })
+})
+
+it('does not say when a project could finish while it waits for one without an end', async () => {
+  const [next, first] = ['Import from spreadsheets', 'Sharing outside the company']
+  const { project } = await projectCalled(next)
+  const { project: other } = await projectCalled(first)
+  await open(projectHref(project.id), next)
+  expect(screen.getAllByText(/^Could finish /).length).toBeGreaterThan(0)
+  cleanup()
+  await services.tracker.setWaitsFor(project.id, other.id, true)
+  await open(projectHref(project.id), next)
+  screen.getByText('No end date yet')
+  expect(screen.queryByText(/^Could finish /)).toBeNull()
+})
+
+it('offers no project that would make a circle, and names what waits for this one', async () => {
+  const [first, next] = ['Team invitations without support', 'Activity history for admins']
+  const { project } = await projectCalled(first)
+  const user = await open(projectHref(project.id), first)
+  screen.getByText('Waiting for this one')
+  screen.getByRole('link', { name: next })
+  await user.click(screen.getByRole('button', { name: /^Waits for/ }))
+  expect(screen.queryByRole('checkbox', { name: next })).toBeNull()
+  screen.getByRole('checkbox', { name: 'Security audit export' })
+  // Delivered, so there is nothing to wait for.
+  expect(screen.queryByRole('checkbox', { name: 'New billing emails' })).toBeNull()
+})
+
+it('shows what a project waited for again when it could not be saved', async () => {
+  const [next, first] = ['Activity history for admins', 'Team invitations without support']
+  const { project } = await projectCalled(next)
+  services.tracker.setWaitsFor = () => Promise.reject(new Error('No answer'))
+  const user = await open(projectHref(project.id), next)
+  await user.click(screen.getByRole('button', { name: /^Waits for/ }))
+  await user.click(screen.getByRole('checkbox', { name: 'No other project' }))
+  await screen.findByText('That change could not be saved. Try again.')
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: first }).checked).toBe(true)
+})

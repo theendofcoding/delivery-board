@@ -47,7 +47,7 @@ export type Notice = {
 }
 
 /** Of an issue, or of the project with this id. */
-export type Expected = Pick<Issue, 'id'> & Partial<Issue> & Leaving
+export type Expected = Pick<Issue, 'id'> & Partial<Issue & Project> & Leaving
 
 /** Everything the screens show, and the way to change it. */
 export type Workspace = Omit<Data, 'projects' | 'issues' | 'periods' | 'people' | 'added'> & {
@@ -135,6 +135,7 @@ const watchTracker = (tracker: Tracker, sources: SourceStore) => {
     loadDetails: (...args) => tracker.loadDetails(...args),
     createProject: change((...args) => tracker.createProject(...args)),
     updateProject: change((...args) => tracker.updateProject(...args)),
+    setWaitsFor: change((...args) => tracker.setWaitsFor(...args)),
     createIssue: change((...args) => tracker.createIssue(...args)),
     updateIssue: change((...args) => tracker.updateIssue(...args)),
     moveIssue: change((...args) => tracker.moveIssue(...args)),
@@ -249,7 +250,7 @@ export const useWorkspace = ({ tracker, sources, planStore, today }: Services) =
       unsavedRef.current += 1
       lastRunRef.current += 1
       const thisRun = lastRunRef.current
-      const show = (fields: (Partial<Issue | Project> & Leaving) | undefined) => {
+      const show = (fields: (Partial<Issue & Project> & Leaving) | undefined) => {
         const change = <One extends Issue | Project>(one: One): One =>
           one.id === expected?.id ? { ...one, ...fields } : one
         setData(

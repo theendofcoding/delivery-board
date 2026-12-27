@@ -60,6 +60,8 @@ import {
 import type { ProjectFields, PlanFields } from '../ports.ts'
 import { isInOneOf, supportOf, timeOffOf } from '../core/team.ts'
 import { daysOff, everyoneOff, plannedEnd, workdaysBetween, workdaysIn } from '../core/calendar.ts'
+import { endOf, heldUpBy, isWaitingFor, lastToEnd, waitProblem } from '../core/waiting.ts'
+import { Choices } from './Choices.tsx'
 import { ProgressChart } from './ProgressChart.tsx'
 import {
   HiddenProjects,
@@ -68,7 +70,9 @@ import {
   hiddenText,
   waitingText,
   BackToSuggestion,
+  endDayText,
   finishText,
+  waitText,
   sentence,
   Arrow,
   Checkbox,
@@ -233,10 +237,14 @@ const roomFor = (
     (issue) => issue.assigneeId === personId && currentStatus(issue) !== 'done',
   ).length
   const end = latest(from, plannedEnd(planned, workspace) ?? period.endOn)
+  const last = lastToEnd(planned, workspace)
+  // Then it is not about this person: nobody can start it in time.
+  const isHeldUp =
+    last !== null && (last.end === null || last.end >= (project.dueOn ?? period.endOn))
   const overload = isOn ? findOverload(personId, period, workspace, { from, to: end }) : null
   return [
     // Only a lack of time is certain with a hidden project.
-    ...(isOpen && (hidden === 0 || dates?.missingDays !== 0)
+    ...(isOpen && !isHeldUp && (hidden === 0 || dates?.missingDays !== 0)
       ? [{ text: timeText(dates, planned, period, today), isUrgent: false }]
       : []),
     ...(isOn || (hidden === 0 && full.length === 0 && (isGone || isOpen)) ? unseen : room).map(
@@ -311,6 +319,107 @@ const People = ({ planned, workspace }: { planned: PlannedProject; workspace: Wo
       )}
       {team.length > 0 && <a href={planHref(period.id, 'person')}>See what everyone works on</a>}
     </section>
+  )
+}
+
+/** When a project that another one waits for is over, or that nobody knows. */
+const endText = (planned: PlannedProject, workspace: Workspace): string => {
+  const { today } = workspace
+  if (planned.project.finishedOn !== null) return 'Delivered'
+  const { end, isAtBest } = endOf(planned, workspace)
+  if (end === null) return 'No end date yet'
+  if (end < today) return `Overdue since ${formatDay(end, today)}`
+  return `Ends ${endDayText(end, isAtBest, today)}`
+}
+
+/** The projects that should end before this one starts, and the ones that wait for this one. */
+const WaitsFor = ({ planned, workspace }: { planned: PlannedProject; workspace: Workspace }) => {
+  const { project, period } = planned
+  const { projects, tracker, run } = workspace
+  const isChosen = (one: PlannedProject) => project.waitsForIds.includes(one.project.id)
+  const chosen = projects.filter(isChosen)
+  const holdsUp = heldUpBy(planned, projects)
+  const others = byPriority(projects).filter(
+    (one) =>
+      isChosen(one) ||
+      (one.project.finishedOn === null &&
+        one.project.id !== project.id &&
+        !isWaitingFor(one, planned, projects)),
+  )
+  const isNear = (one: PlannedProject) => one.period !== null && one.period.id === period?.id
+  const offered = [...others.filter(isNear), ...others.filter((one) => !isNear(one))]
+  const save = (ids: readonly string[]) => {
+    const { waitsForIds: before, title } = project
+    // The ones that are not here stay.
+    const hidden = before.filter((id) => projects.every((one) => one.project.id !== id))
+    const after = [...hidden, ...ids]
+    const change = async (from: readonly string[], to: readonly string[]) => {
+      for (const id of from) if (!to.includes(id)) await tracker.setWaitsFor(project.id, id, false)
+      for (const id of to) if (!from.includes(id)) await tracker.setWaitsFor(project.id, id, true)
+    }
+    const isIn = (list: readonly string[]) => (one: PlannedProject) => list.includes(one.project.id)
+    const added = projects.filter((one) => isIn(after)(one) && !isChosen(one))
+    const gone = chosen.filter((one) => !isIn(after)(one))
+    const named = listOf([...added, ...gone].map((one) => `“${one.project.title}”`))
+    const wait = waitProblem({ ...planned, project: { ...project, waitsForIds: after } }, workspace)
+    const problem =
+      wait && added.includes(wait.on)
+        ? wait.problem === 'no-end'
+          ? ', which has no end date.'
+          : `. It ${waitText(wait, workspace.today, 'that')}.`
+        : '.'
+    void run(
+      () => change(before, after),
+      {
+        text: `“${title}” ${added.length > 0 ? 'now' : 'no longer'} waits for ${named}${problem}`,
+        undo: () =>
+          run(() => change(after, before), undefined, { id: project.id, waitsForIds: [...before] }),
+      },
+      { id: project.id, waitsForIds: after },
+    )
+  }
+  return (
+    <>
+      {offered.length > 0 && project.finishedOn === null && (
+        <div className="waits">
+          <Choices
+            label="Waits for"
+            all="No other project"
+            countText={(count) => plural(count, 'project')}
+            choices={offered.map(({ project: { id, title } }) => ({ id, name: title }))}
+            chosen={chosen.map((one) => one.project.id)}
+            onChoose={save}
+          />
+          {chosen.length > 0 && (
+            <ul>
+              {chosen.map((one) => (
+                <li key={one.project.id}>
+                  <a href={projectHref(one.project.id)}>{one.project.title}</a>
+                  <small>{endText(one, workspace)}</small>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {holdsUp.length > 0 && project.finishedOn === null && (
+        <div className="waits">
+          <b>Waiting for this one</b>
+          <ul>
+            {holdsUp.map(({ project: { id, title, startOn } }) => (
+              <li key={id}>
+                <a href={projectHref(id)}>{title}</a>
+                <small>
+                  {startOn === null
+                    ? 'No start date yet'
+                    : `${startOn <= workspace.today ? 'Started' : 'Starts'} ${formatDay(startOn, workspace.today)}`}
+                </small>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -486,6 +595,7 @@ const Timing = ({
         {plan.firmOn !== null &&
           ' List every issue before you commit to it. If the risk is high too, plan it in more detail than this tool can.'}
       </small>
+      <WaitsFor planned={planned} workspace={workspace} />
     </section>
   )
 }

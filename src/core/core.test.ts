@@ -51,6 +51,7 @@ const project = (extra: Partial<Project> = {}): Project => ({
   startOn: ago(20),
   dueOn: null,
   finishedOn: null,
+  waitsForIds: [],
   ...extra,
 })
 

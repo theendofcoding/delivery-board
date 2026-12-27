@@ -111,6 +111,8 @@ export type Project = {
   dueOn: Day | null
   /** Set by a person. All issues being done does not mean the outcome is delivered. */
   finishedOn: Day | null
+  /** The projects that should end before this one starts. There can be some that are not here. */
+  waitsForIds: string[]
 }
 
 /** A person on a team. They stay on it from one period to the next. */

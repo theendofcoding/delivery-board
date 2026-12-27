@@ -103,6 +103,8 @@ type SampleProject = {
   /** In weeks, without the buffer. */
   duration: number | null
   isFirm?: boolean
+  /** The title of a project that comes before it in this list. */
+  waitsFor?: string
   /** When it is not the one of its team. */
   source?: string
   issues: SampleIssue[]
@@ -361,6 +363,7 @@ const PROJECTS: SampleProject[] = [
   },
   {
     title: 'Activity history for admins',
+    waitsFor: 'Team invitations without support',
     owner: null,
     start: null,
     due: null,
@@ -555,6 +558,9 @@ export const createSampleData = (today: Day): SampleData => {
       startOn: sample.start === null ? null : workday(sample.start),
       dueOn: sample.due === null ? null : workday(sample.due),
       finishedOn: sample.finished === undefined ? null : day(sample.finished),
+      waitsForIds: data.projects
+        .filter(({ title }) => title === sample.waitsFor)
+        .map(({ id }) => id),
     })
     data.comments[projectId] = commentsFrom(sample.comments)
     data.plans.push({

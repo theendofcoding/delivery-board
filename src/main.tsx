@@ -21,7 +21,7 @@ createRoot(root).render(
         services={createSampleServices()}
         notice={
           <>
-            Sample data.{' '}
+            Sample data, not saved.{' '}
             <a
               href="https://github.com/theendofcoding/delivery-board"
               target="_blank"

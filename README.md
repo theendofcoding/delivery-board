@@ -15,7 +15,7 @@ It puts into practice the process from the new edition of the book [_The End of 
 ## What it answers
 
 - **Does it all fit?** Every project on one timeline, by priority or by person, with a visible buffer, against the end of the period.
-- **Who does what, and when?** Drag the projects to dates and people, or ask for a suggested schedule. It gives a reason for every change, and changes nothing until you accept it.
+- **Who does what, and when?** Drag the projects to dates and people, or ask for a suggested schedule. It gives a reason for every change, and changes nothing until you accept it. A project can wait for another one: the schedule keeps that order, and the plan warns when the dates break it.
 - **Does everyone have the right amount of work?** Who has no project, and who has too many at once.
 - **Who is on support?** A rotation that shares the turns, and plans the projects around them.
 - **What needs a conversation this week?** Projects that are late, stalled, blocked, growing, or without anyone.
@@ -119,11 +119,12 @@ Change [SPEC.md](SPEC.md) first, then ask your coding agent to make the code mat
 
 This tool does what it was built for: it shows the core of the book's process at work. It may keep growing, or it may stay as it is: there is no fixed roadmap, and there are no dates. These features would make it more complete. Each is an open [issue with the label `project`](https://github.com/theendofcoding/delivery-board/labels/project), so this tool can plan its own work:
 
-- **Dependencies:** a project that waits for another one. Linear has them. So does Jira, but showing them across its spaces, which used to be called projects, takes the Premium plan.
 - **A sign-in of its own,** with your company's account, such as Okta. A public address would then only need HTTPS in front, not something that checks who gets in, and the tool would know who made a change.
 - **Intake:** collect ideas for projects, review them, and rank them by value and strategy, with an agent that proposes the order and gives its reasons.
 - **History of the plan:** what changed in scope, dates, and priority, when, and why.
 - **Reports:** a summary for leadership of what changed over a period, written from that history.
+- **A support lane** on the board, for incoming issues that belong to no project.
+- **Links between issues,** such as “relates to” and “duplicate of”.
 - **Several versions of a plan,** to see what would happen. Jira has them in its Premium plan, as scenarios.
 - **Asking an agent** to change the plan, in plain language. Jira's AI can do this for capacity, in the Premium plan, and Linear's agent can update projects.
 - **Jira,** and then **Linear,** as two more trackers.

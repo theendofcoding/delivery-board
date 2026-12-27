@@ -1589,6 +1589,40 @@ form.inline .field {
 .choices {
   position: relative;
   width: 270px;
+  outline: none;
+}
+/* What a project waits for, and what waits for it. */
+.waits {
+  display: grid;
+  gap: 8px;
+}
+.waits > b,
+.waits ul {
+  font-size: 14px;
+}
+.waits .choices {
+  width: 100%;
+}
+.waits .choices > .found {
+  width: 100%;
+}
+.waits ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.waits li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.waits li a {
+  overflow-wrap: anywhere;
+}
+.waits li small {
+  flex: none;
 }
 .whose .choices {
   width: 220px;

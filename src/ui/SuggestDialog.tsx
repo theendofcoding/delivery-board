@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { formatDay, type Day } from '../core/day.ts'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { earliest, formatDay, type Day } from '../core/day.ts'
 import type { Period, PlannedProject, Turn } from '../core/model.ts'
 import { projectState } from '../core/planning.ts'
 import {
@@ -13,6 +13,7 @@ import {
   type Unplaced,
 } from '../core/schedule.ts'
 import { turnsIn, type TurnSuggestion } from '../core/support.ts'
+import { dayAfter } from '../core/waiting.ts'
 import {
   HiddenProjects,
   hiddenFor,
@@ -21,6 +22,7 @@ import {
   hiddenText,
   sentence,
   Dialog,
+  endDayText,
   listOf,
   overloadText,
   pauseText,
@@ -29,6 +31,7 @@ import {
   shortText,
   spanText,
   ownerText,
+  waitText,
 } from './parts.tsx'
 import { staffText } from './ByPriority.tsx'
 import { projectHref, focusNext, leaveSuggestion } from './route.ts'
@@ -57,7 +60,7 @@ const whoText = (
 }
 
 const whenText = (
-  { suggested, isRightAway, after, shortWeeks, missingDays }: Placement,
+  { suggested, startOn, isRightAway, after, waits, shortWeeks, missingDays }: Placement,
   isAhead: boolean,
 ): string => {
   if (suggested.startOn === null) {
@@ -73,6 +76,9 @@ const whenText = (
       ? `This is the first day with room, but it leaves ${plural(shortWeeks, 'week')} less than it needs before the end you set.`
       : `This is the first day with room, but the end you set takes ${plural(missingDays, 'day')} off the buffer.`
   }
+  if (waits?.end != null && startOn === dayAfter(waits.end)) {
+    return `It starts right after “${waits.planned.project.title}”, which it waits for.`
+  }
   if (isRightAway) {
     return isAhead ? 'It can start when the period does.' : 'It can start right away.'
   }
@@ -80,6 +86,17 @@ const whenText = (
     ? `This is the first day with room, after “${after.project.title}”.`
     : 'This is the first day with room.'
 }
+
+/** For a project that starts even later than what it waits for asks for, or whose end is set. */
+const waitsText = ({ waits, startOn, suggested }: Placement, today: Day): string => {
+  if (waits?.end == null || (startOn === dayAfter(waits.end) && suggested.dueOn !== null)) return ''
+  return `It waits for “${waits.planned.project.title}”, until ${endDayText(waits.end, waits.isAtBest, today)}.`
+}
+
+const firstText = ({ goesFirstFor }: Placement): string =>
+  goesFirstFor === null
+    ? ''
+    : `It goes ahead of its priority, because “${goesFirstFor.project.title}” waits for it.`
 
 const overText = ({ suggested, dueOn }: Placement, { name, endOn }: Period): string => {
   if (dueOn === null || dueOn <= endOn) return ''
@@ -105,14 +122,52 @@ const supportText = (
     )
     .join('')
 
+type ProjectLinkProps = {
+  planned: PlannedProject
+  /** What has to change on its page, so the link goes there. */
+  field?: 'end' | 'duration' | 'people' | undefined
+}
+
+const ProjectLink = ({ planned, field }: ProjectLinkProps) => (
+  <a
+    href={projectHref(planned.project.id)}
+    onClick={({ metaKey, ctrlKey, shiftKey }) => {
+      // It opens in another tab or window, so nobody leaves this one.
+      if (metaKey || ctrlKey || shiftKey) return
+      leaveSuggestion()
+      focusNext(field)
+    }}
+  >
+    {planned.project.title}
+  </a>
+)
+
 const unplacedText = (
-  { planned, reason, who, keeps, support, off, besides, causes, fitsHigher }: Unplaced,
+  { planned, reason, waits, who, keeps, support, off, besides, causes, fitsHigher }: Unplaced,
   { name, startOn, endOn }: Period,
   { nameOf, today }: Workspace,
-): string => {
+): ReactNode => {
   const { project, plan } = planned
   if (reason === 'no-duration') return 'Say how many weeks it takes first.'
   if (reason === 'no-team') return 'Nobody is on the team yet.'
+  if (reason === 'waits' && waits) {
+    const { isCircle, end, isAtBest, planned: first } = waits
+    const isEndless = !isCircle && end === null
+    const by = earliest(keeps.dueOn ?? endOn, endOn)
+    const left =
+      end === null || end < by
+        ? `After that, it does not fit by ${formatDay(by, today)}. Make it smaller, or leave it for later.`
+        : `That leaves no time ${by === keeps.dueOn ? `before ${formatDay(by, today)}, the end you set` : `in ${name}`}.`
+    return (
+      <>
+        It waits {isCircle ? 'in a circle with' : 'for'} “
+        <ProjectLink planned={first} field={isEndless ? 'end' : undefined} />”
+        {isCircle && '. One of them has to go first.'}
+        {isEndless && ', which has no end date yet.'}
+        {end !== null && `, until ${endDayText(end, isAtBest, today)}. ${left}`}
+      </>
+    )
+  }
   const duration = plan.durationWeeks === null ? 'it' : plural(plan.durationWeeks, 'week')
   if (reason === 'too-long') {
     return `${duration} plus the buffer is longer than ${startOn <= today ? `what is left of ${name} from the next working day` : name}. Make it smaller, or leave it for later.`
@@ -139,7 +194,11 @@ const unplacedText = (
     besides.length === 0
       ? ''
       : ` In that time, ${listOf(people.map(nameOf))} ${people.length === 1 ? 'has' : 'have'} ${listOf(besides.map((one) => `“${one.project.title}”`))}.`
-  const why = [filled, ...away, supportText(support, { nameOf, today }), without].join('')
+  const held =
+    waits?.end == null
+      ? ''
+      : ` It waits for “${waits.planned.project.title}”, until ${endDayText(waits.end, waits.isAtBest, today)}.`
+  const why = [held, filled, ...away, supportText(support, { nameOf, today }), without].join('')
   const orTurn = support.length === 0 ? '' : 'give a support turn to someone else, '
   if (keeps.startOn !== null) {
     return `${tried} from ${formatDay(keeps.startOn, today)}, the start you set.${why} ${sentence(`${orTurn}clear that date, ${who === 'first' ? '' : 'put someone else on the project, '}or leave it for later.`)}`
@@ -277,28 +336,9 @@ const TurnItem = ({
   )
 }
 
-const ProjectItem = ({
-  planned,
-  field,
-  children,
-}: {
-  planned: PlannedProject
-  /** What has to change on its page, so the link goes there. */
-  field?: 'end' | 'duration' | 'people' | undefined
-  children: React.ReactNode
-}) => (
+const ProjectItem = ({ children, ...link }: ProjectLinkProps & { children: ReactNode }) => (
   <li>
-    <a
-      href={projectHref(planned.project.id)}
-      onClick={({ metaKey, ctrlKey, shiftKey }) => {
-        // It opens in another tab or window, so nobody leaves this one.
-        if (metaKey || ctrlKey || shiftKey) return
-        leaveSuggestion()
-        focusNext(field)
-      }}
-    >
-      {planned.project.title}
-    </a>
+    <ProjectLink {...link} />
     {children}
   </li>
 )
@@ -365,6 +405,16 @@ export const SuggestDialog = ({
     const now = workspace.projects.find(({ project }) => project.id === id)
     onFree(isFree && now ? [...others, { projectId: id, choice: choiceOf(now) }] : others)
   }
+  /** Not when it waits for one of this period that only needs an end date. */
+  const canGoNext = ({ reason, waits }: Unplaced): boolean => {
+    if (reason !== 'waits') return ['too-long', 'no-room'].includes(reason)
+    if (!waits || waits.isCircle) return false
+    const { project, period: other } = waits.planned
+    const isLater = other !== null && other.startOn > period.endOn
+    return (
+      waits.end !== null || isLater || unplaced.some((one) => one.planned.project.id === project.id)
+    )
+  }
   const isFreed = ({ project }: PlannedProject) => freedIds.includes(project.id)
   /** As it is now, before anyone accepts this schedule. */
   const nowOf = (planned: PlannedProject) =>
@@ -414,20 +464,22 @@ export const SuggestDialog = ({
   const conflictText = ({
     shortage,
     overloads,
-  }: Pick<Conflict, 'shortage' | 'overloads'>): string => {
+    wait,
+  }: Pick<Conflict, 'shortage' | 'overloads' | 'wait'>): string => {
     return [
       ...(shortage ? [shortText(shortage)] : []),
       ...overloads.map((one) => `${nameOf(one.personId)} has ${overloadText(one, today)}`),
+      ...(wait ? [sentence(waitText(wait, today))] : []),
     ]
       .map((text) => `${text}.`)
       .join(' ')
   }
   /** For a project that is listed for another reason. */
-  const overloadNote = (planned: PlannedProject) => {
+  const conflictNote = (planned: PlannedProject) => {
     const conflict = conflicts.find((one) => one.planned.project.id === planned.project.id)
     return (
       conflict !== undefined &&
-      conflict.overloads.length > 0 && (
+      (conflict.overloads.length > 0 || conflict.wait !== null) && (
         <small className="warning">{conflictText({ ...conflict, shortage: null })}</small>
       )
     )
@@ -582,7 +634,7 @@ export const SuggestDialog = ({
                         ? `It has no end date. Its duration and the buffer are over on ${formatDay(end, today)}, but it needs until ${formatDay(expected, today)} at best.`
                         : `It ends on ${formatDay(end, today)}, but it needs until ${formatDay(expected, today)} at best.`}
                 </small>
-                {overloadNote(planned)}
+                {conflictNote(planned)}
               </ProjectItem>
             ))}
           </ul>
@@ -729,6 +781,8 @@ export const SuggestDialog = ({
                   {[
                     whoText(one, workspace),
                     whenText(one, period.startOn > today),
+                    waitsText(one, today),
+                    firstText(one),
                     pauseText(one.pausedDays, one.offDays),
                     sentence(supportText(one.support, workspace).trim()),
                     overText(one, period),
@@ -737,7 +791,7 @@ export const SuggestDialog = ({
                     .join(' ')}
                 </small>
                 <TurnButtons {...{ support: one.support, period, today, onGoToTurn }} />
-                {overloadNote(one.planned)}
+                {conflictNote(one.planned)}
                 {keepButton(one.planned)}
                 {freeButton(one.planned)}
               </ProjectItem>
@@ -764,8 +818,10 @@ export const SuggestDialog = ({
                 </small>
                 <TurnButtons {...{ support: one.support, period, today, onGoToTurn }} />
                 {keepButton(one.planned)}
-                {one.reason === 'no-room' && freeButton(one.planned)}
-                {next && (one.reason === 'too-long' || one.reason === 'no-room') && (
+                {(one.reason === 'no-room' ||
+                  (one.waits?.end != null && one.keeps.dueOn !== null)) &&
+                  freeButton(one.planned)}
+                {next && canGoNext(one) && (
                   <button
                     type="button"
                     aria-label={`Move to ${next.name}: ${one.planned.project.title}`}

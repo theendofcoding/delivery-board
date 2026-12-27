@@ -69,6 +69,7 @@ export const planned = (
       startOn: TODAY,
       dueOn: null,
       finishedOn: null,
+      waitsForIds: [],
       ...project,
     },
     plan: { ...defaultPlan(id), periodId: own?.id ?? null, personIds: ['ana'], ...plan },

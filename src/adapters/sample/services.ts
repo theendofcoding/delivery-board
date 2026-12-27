@@ -72,6 +72,7 @@ export const createSampleServices = (today: () => Day = () => dayOf(new Date()))
           sourceId,
           description: '',
           canDelete: true,
+          waitsForIds: [],
           ...fields,
         }
         data.projects = [...data.projects, project]
@@ -83,6 +84,17 @@ export const createSampleServices = (today: () => Day = () => dayOf(new Date()))
           data.projects,
           (one) => one.id === id,
           () => fields,
+        )
+      }),
+    setWaitsFor: (id, otherId, isWaiting) =>
+      saving(() => {
+        data.projects = changeOne(
+          data.projects,
+          (one) => one.id === id,
+          ({ waitsForIds }) => {
+            const others = waitsForIds.filter((one) => one !== otherId)
+            return { waitsForIds: isWaiting ? [...others, otherId] : others }
+          },
         )
       }),
     createIssue: (projectId, { title, assigneeId, sourceId }) =>

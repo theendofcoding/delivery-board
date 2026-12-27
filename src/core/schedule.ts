@@ -40,6 +40,16 @@ import {
   type TurnSuggestion,
 } from './support.ts'
 import { timeOffOf, turnsOf } from './team.ts'
+import {
+  circleWith,
+  dayAfter,
+  isWaitingFor,
+  lastToEnd,
+  waitProblem,
+  waitsFor,
+  type LastToEnd,
+  type Wait,
+} from './waiting.ts'
 
 /** The parts of a project that a schedule can change. */
 export type Choice = Pick<Project, 'startOn' | 'dueOn'> & Pick<ProjectPlan, 'personIds'>
@@ -56,6 +66,10 @@ export type Placement = Choice & {
   isRightAway: boolean
   /** What they finish on the last working day before it starts. */
   after: PlannedProject | null
+  /** What it waits for, when these people could start it sooner without that. */
+  waits: LastToEnd | null
+  /** The one that waits for it, when it gets its place before a more important project because of that. */
+  goesFirstFor: PlannedProject | null
   /** Working days in between that do not count: time off, or a support turn. */
   pausedDays: number
   /** How many of those are time off. */
@@ -73,8 +87,13 @@ type SupportCause = OnTurn & { isNew: boolean }
 
 export type Unplaced = {
   planned: PlannedProject
-  /** `too-long` does not fit in what is left of the period, whoever does it. */
-  reason: 'no-duration' | 'no-team' | 'no-room' | 'too-long'
+  /**
+   * `too-long` does not fit in what is left of the period, whoever does it. `waits` has no place after
+   * the project it waits for.
+   */
+  reason: 'no-duration' | 'no-team' | 'no-room' | 'too-long' | 'waits'
+  /** What it waits for, when that is the reason, or when there would be room without that. */
+  waits: (LastToEnd & { isCircle: boolean }) | null
   who: Who
   /** What a person has set. */
   keeps: Choice
@@ -165,12 +184,17 @@ const isShortEnough = (
   workdaysIn(durationWeeks ?? 0, team.bufferShare) <=
   workdaysBetween({ from: startOn, to: endOn }, () => false)
 
-/** A project whose dates leave too little time, or that gives someone too many projects at once. */
+/**
+ * A project whose dates leave too little time, or are too early for what it waits for, or that gives
+ * someone too many projects at once.
+ */
 export type Conflict = {
   planned: PlannedProject
   /** `null` when its dates leave enough. */
   shortage: Shortage | null
   overloads: ReturnType<typeof overloadsOf>
+  /** Only before it starts. After that, the schedule has no say in it. */
+  wait: Wait | null
 }
 type ScheduleConflict = Conflict & {
   /** The turns of its people, when they are why its dates leave too little. */
@@ -191,9 +215,12 @@ const conflictsIn = (period: Period, whole: WholePlan): Conflict[] => {
       const keyOf = ({ personId, on }: Conflict['overloads'][number]) => `${personId} ${on}`
       const overloads = overloadsOf(planned, whole).filter((one) => !said.has(keyOf(one)))
       for (const one of overloads) said.add(keyOf(one))
-      return { planned, shortage: shortageOf(planned, whole), overloads }
+      const wait = isActive(planned) ? null : waitProblem(planned, whole)
+      return { planned, shortage: shortageOf(planned, whole), overloads, wait }
     })
-    .filter(({ shortage, overloads }) => shortage !== null || overloads.length > 0)
+    .filter(
+      ({ shortage, overloads, wait }) => shortage !== null || overloads.length > 0 || wait !== null,
+    )
     .toReversed()
 }
 
@@ -220,6 +247,10 @@ type Around = {
   /** The first day that a suggestion can use. */
   firstDay: Day
 }
+
+/** From when a project can start: after the last one it waits for, when that has an end. */
+const readyOn = (firstDay: Day, last: LastToEnd | null): Day =>
+  last === null || last.end === null ? firstDay : latest(firstDay, dayAfter(last.end))
 
 /** The first dates with enough room for these people, or `null`. */
 const findDates = (
@@ -286,8 +317,8 @@ const WEEKS_AFTER = 6
 
 /**
  * The first dates on which this person has the time for a project without a start, with everything else
- * as it is now. They can end after the period. When its end is set, some of the days can be missing.
- * `null` when there is no room.
+ * as it is now, and after what the project waits for. They can end after the period. When its end is
+ * set, some of the days can be missing. `null` when there is no room.
  */
 export const datesFor = (
   personId: string,
@@ -307,7 +338,7 @@ export const datesFor = (
     periods: whole.periods,
     commitments,
     outcome: commitments,
-    firstDay: firstDayFor(period, whole.today),
+    firstDay: readyOn(firstDayFor(period, whole.today), lastToEnd(planned, whole)),
   })
 }
 
@@ -461,7 +492,8 @@ const scheduleAvoiding = (
     one: (typeof open)[number],
     commitments: readonly Commitment[],
     outcome: readonly Commitment[],
-  ): Placement | Unplaced['reason'] => {
+    last: LastToEnd | null,
+  ): Omit<Placement, 'goesFirstFor'> | Unplaced['reason'] => {
     const { planned, set } = one
     const { project, plan } = planned
     if (plan.durationWeeks === null && (set.startOn === null || set.dueOn === null)) {
@@ -474,6 +506,9 @@ const scheduleAvoiding = (
       first: period.team.members.map(({ personId }) => [personId]),
     }[who]
     if (candidates.length === 0) return 'no-team'
+    if (set.startOn === null && (last?.end === null || circleWith(planned, projects)))
+      return 'waits'
+    const ready = readyOn(firstDay, last)
     const projectsOf = (personIds: readonly string[]) =>
       commitments.filter(
         ({ planned }) =>
@@ -494,7 +529,7 @@ const scheduleAvoiding = (
     const isSame = (personIds: readonly string[]) => personIds.join() === plan.personIds.join()
     const isUnsure = (personIds: readonly string[]) =>
       !isSame(personIds) && personIds.some((personId) => maybeBusy.includes(personId))
-    const around = { period, periods: withTurns, commitments, outcome, firstDay }
+    const around = { period, periods: withTurns, commitments, outcome, firstDay: ready }
     const [best] = candidates
       .flatMap((personIds) => {
         const dates = findDates(planned, set, personIds, around)
@@ -511,6 +546,18 @@ const scheduleAvoiding = (
           Number(isOnSupport(a)) - Number(isOnSupport(b)),
       )
     if (!best) {
+      // With all their time free. When that is still too late, only the wait is in the way.
+      const free = withTurns.map((one) => ({
+        ...one,
+        turns: [],
+        team: { ...one.team, members: one.team.members.map((all) => ({ ...all, timeOff: [] })) },
+      }))
+      const fitsFrom = (day: Day) =>
+        candidates.some((one) => {
+          const alone = { period, periods: free, commitments: [], outcome: [], firstDay: day }
+          return findDates(planned, set, one, alone) !== null
+        })
+      if (ready > firstDay && fitsFrom(firstDay) && !fitsFrom(ready)) return 'waits'
       const left = workdaysBetween({ from: firstDay, to: period.endOn }, () => false)
       const isTooLong =
         set.startOn === null &&
@@ -521,6 +568,10 @@ const scheduleAvoiding = (
     }
 
     const { startOn, dueOn, personIds, pausedDays, missingDays } = best
+    const sooner =
+      set.startOn === null && ready > firstDay
+        ? findDates(planned, set, personIds, { ...around, firstDay })
+        : null
     const weeks = workdaysBetween({ from: startOn, to: dueOn }, () => false) - pausedDays
     const short = (plan.durationWeeks ?? 0) - weeks / WORKDAYS_PER_WEEK
     const offDays = daysOff({ from: startOn, to: dueOn }, personIds, periods)
@@ -545,6 +596,7 @@ const scheduleAvoiding = (
         projectsOf(personIds).find(
           ({ to }) => to < startOn && nextWorkday(addDays(to, 1)) === startOn,
         )?.planned ?? null,
+      waits: sooner && sooner.startOn < startOn ? last : null,
       pausedDays,
       offDays,
       shortWeeks: Math.max(short, 0),
@@ -561,6 +613,7 @@ const scheduleAvoiding = (
     candidates: readonly (readonly string[])[],
     commitments: readonly Commitment[],
     outcome: readonly Commitment[],
+    ready: Day,
   ): readonly Cause[] => {
     const personIds = candidates.flat()
     const hasRoomWithout = (causes: readonly Cause[]): boolean => {
@@ -583,18 +636,53 @@ const scheduleAvoiding = (
         const span = busyDaysIn(one, { periods: without, today, commitments: outcome })
         return span ? [{ planned: one, ...span }] : []
       })
-      const around = { period, periods: without, commitments: sooner, outcome, firstDay }
+      const around = { period, periods: without, commitments: sooner, outcome, firstDay: ready }
       return candidates.some((one) => findDates(planned, set, one, around) !== null)
     }
     const alone = CAUSES.filter((cause) => hasRoomWithout([cause]))
     return alone.length > 0 || !hasRoomWithout(CAUSES) ? alone : CAUSES
   }
 
+  const [FIRM, AFTER_FIRM] = [1, 2]
   const orderOf = ({ planned, set }: (typeof open)[number]): number => {
     if (set.startOn !== null) return set.personIds.length > 0 ? -1 : 0
-    return planned.plan.firmOn !== null ? 1 : 2
+    return planned.plan.firmOn !== null ? FIRM : 3
   }
-  const inOrder = undecided.toSorted((a, b) => orderOf(a) - orderOf(b))
+  const byOrder = undecided.toSorted((a, b) => orderOf(a) - orderOf(b))
+  type InOrder = { one: (typeof open)[number]; order: number; goesFirstFor: PlannedProject | null }
+  const inOrder: InOrder[] = []
+  /** The ones it waits for come right before it, whatever their own place is. */
+  const line = (one: (typeof open)[number], order: number, next: PlannedProject | null) => {
+    const isIn = (it: (typeof open)[number]) => inOrder.some((other) => other.one === it)
+    if (isIn(one)) return
+    // For one that gets no place, nothing has to go first. One that keeps its start comes below.
+    const isFixed =
+      one.set.startOn !== null ||
+      one.planned.plan.durationWeeks === null ||
+      circleWith(one.planned, projects) !== null
+    const first = isFixed ? [] : waitsFor(one.planned, projects)
+    for (const other of byOrder) if (first.includes(other.planned)) line(other, order, one.planned)
+    const isAhead = byOrder
+      .slice(0, byOrder.indexOf(one))
+      .some(
+        (higher) =>
+          !isIn(higher) &&
+          undecided.indexOf(higher) < undecided.indexOf(one) &&
+          higher.planned.plan.durationWeeks !== null &&
+          !isWaitingFor(higher.planned, one.planned, projects),
+      )
+    inOrder.push({ one, order, goesFirstFor: isAhead ? next : null })
+  }
+  const isPromised = (one: (typeof open)[number]) => orderOf(one) <= FIRM
+  for (const one of byOrder.filter(isPromised)) line(one, orderOf(one), null)
+  // Then what those with a start wait for, so that it can end before that. A firm date is a promise,
+  // so it does not lose its place to them.
+  for (const { planned, set } of open) {
+    if (set.startOn === null || circleWith(planned, projects)) continue
+    const first = waitsFor(planned, projects)
+    for (const one of byOrder) if (first.includes(one.planned)) line(one, AFTER_FIRM, planned)
+  }
+  for (const one of byOrder) line(one, orderOf(one), null)
 
   /** Places every project once, given which ones support pauses if this is the `outcome`. */
   const placeAll = (outcome: readonly Commitment[]) => {
@@ -609,10 +697,21 @@ const scheduleAvoiding = (
     let commitments = settled.flatMap(commit)
     /** What is placed before a group, whatever the priority of its projects. */
     let group = { order: NaN, commitments }
-    for (const one of inOrder) {
+    /** As decided this time, or else the last time. */
+    const latestOf = (one: PlannedProject): PlannedProject => {
+      const isSame = ({ project }: PlannedProject) => project.id === one.project.id
+      return decided.find(isSame) ?? outcome.find(({ planned }) => isSame(planned))?.planned ?? one
+    }
+    const lastFor = (planned: PlannedProject): LastToEnd | null =>
+      waitsFor(planned, projects).length === 0
+        ? null
+        : lastToEnd(planned, { periods: withTurns, today, projects: projects.map(latestOf) })
+    for (const { one, order, goesFirstFor } of inOrder) {
       const { planned, set } = one
-      if (orderOf(one) !== group.order) group = { order: orderOf(one), commitments }
-      const result = place(one, commitments, outcome)
+      if (order !== group.order) group = { order, commitments }
+      const last = lastFor(planned)
+      const ready = readyOn(firstDay, last)
+      const result = place(one, commitments, outcome, last)
       if (typeof result === 'string') {
         const isChanged = !isSameChoice(choiceOf(planned), set)
         const who = whoFor(one)
@@ -629,20 +728,31 @@ const scheduleAvoiding = (
           (set.startOn === null || durationWeeks === null
             ? period.endOn
             : finishOn(set.startOn, workdaysIn(durationWeeks, period.team.bufferShare), isIdle))
-        const since = latest(set.startOn ?? firstDay, firstDay)
+        const since = latest(set.startOn ?? ready, firstDay)
         const isInTime = ({ from, to }: Span) => to >= since && from <= until
         const candidates =
           who === 'first' ? period.team.members.map(({ personId }) => [personId]) : [tried]
         const causes =
-          result === 'no-room' ? causesFor(planned, set, candidates, commitments, outcome) : []
+          result === 'no-room'
+            ? causesFor(planned, set, candidates, commitments, outcome, ready)
+            : []
         const around = {
           period,
           periods: withTurns,
           commitments: group.commitments,
           outcome,
-          firstDay,
+          firstDay: ready,
         }
+        const circle = circleWith(planned, projects)
+        const waits = circle ? { planned: circle, end: null, isAtBest: false } : last
         const fitsHigher = candidates.some((one) => findDates(planned, set, one, around) !== null)
+        const sooner = { ...around, commitments, firstDay }
+        const isHeldUp =
+          result === 'waits' ||
+          (result === 'no-room' &&
+            set.startOn === null &&
+            ready > firstDay &&
+            candidates.some((one) => findDates(planned, set, one, sooner) !== null))
         const support = causes.includes('support')
           ? turnsDuring({ from: since, to: until }, tried)
           : []
@@ -661,6 +771,7 @@ const scheduleAvoiding = (
         unplaced.push({
           planned,
           reason: result,
+          waits: isHeldUp && waits ? { ...waits, isCircle: circle !== null } : null,
           who,
           keeps: set,
           isChanged,
@@ -671,7 +782,7 @@ const scheduleAvoiding = (
           fitsHigher,
         })
       } else if (!isSameChoice(choiceOf(planned), result)) {
-        placed.push(result)
+        placed.push({ ...result, goesFirstFor })
       }
       const next = withChoice(planned, typeof result === 'string' ? set : result)
       decided.push(next)

@@ -46,6 +46,7 @@ it('suggests a schedule, applies it only when accepted, and undoes it', async ()
   await user.click(screen.getByRole('button', { name: 'Suggest a schedule' }))
   const dialog = within(screen.getByRole('dialog', { name: 'Suggested schedule' }))
   dialog.getByText('Ana Souza owns it. It can start right away.')
+  dialog.getByText(/It starts right after “Team invitations without support”, which it waits for\./)
   dialog.getByText(
     /^8 weeks plus the buffer is longer than what is left of Cycle 7 from the next working day\. Make it smaller/,
   )
@@ -672,13 +673,13 @@ it('ends up in the same place with the keys, whoever is passed on the way', asyn
   const user = await open('#people', 'Cycle 7')
   const title = 'Activity history for admins'
   dragBar(barOf(title), 0, rowOf('Leo Martin'))
-  const byMouse = (await screen.findByText(/^Apr 1 to .* Leo Martin/)).textContent
+  const byMouse = (await screen.findByText(/^Apr 15 to .* Leo Martin/)).textContent
   fireEvent.keyDown(window, { key: 'Escape' })
   barOf(title).focus()
   const steps = '{ArrowDown}'.repeat(6)
   await user.keyboard(steps)
   expect(
-    screen.getByText(/^Apr 1 to .* Leo Martin/, { selector: '.draft-label' }).firstChild
+    screen.getByText(/^Apr 15 to .* Leo Martin/, { selector: '.draft-label' }).firstChild
       ?.textContent,
   ).toBe(byMouse)
 })
@@ -1037,7 +1038,7 @@ it('says from when, for a project without an end that moved', async () => {
   const bar = screen.getByRole('link', { name: /^Activity history for admins, / })
   fireEvent.keyDown(bar, { key: 'ArrowRight' })
   fireEvent.keyDown(bar, { key: 'Enter' })
-  await screen.findByText(/^“Activity history for admins” is now from Apr \d+\.$/)
+  await screen.findByText(/^“Activity history for admins” is now from Apr \d+\./)
 })
 
 it('names the next period after the new name of this one', async () => {
@@ -1901,4 +1902,92 @@ it('offers a project only the periods to come, and nothing once it is delivered'
   expect(
     menus().some((menu) => menu.getAttribute('aria-label')?.includes('New billing emails')),
   ).toBe(false)
+})
+
+it('says why the schedule has no place for a project that waits, and leads to the other one', async () => {
+  const titles = ['Import from spreadsheets', 'Activity history for admins'] as const
+  const [a, b] = await Promise.all(titles.map(projectCalled))
+  const endless = await projectCalled('Dark mode for reports')
+  if (!a || !b) throw new Error('No projects')
+  const { tracker } = services
+  await tracker.setWaitsFor(a.project.id, endless.project.id, true)
+  await services.planStore.setWorksOn(a.project.id, a.project.ownerId ?? '', true)
+  const late = await projectCalled('Team invitations without support')
+  await tracker.updateProject(late.project.id, { dueOn: '2026-05-12' })
+  const textFor = async (title: string) => {
+    await open('#plan', 'Cycle 7')
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest a schedule' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Suggested schedule' }))
+    const item = dialog
+      .getAllByRole('listitem')
+      .find((one) => one.querySelector('a')?.textContent === title)
+    if (!item) throw new Error('Not in the list')
+    return item
+  }
+  const first = await textFor(titles[0])
+  expect(first.textContent).toContain(
+    'It waits for “Dark mode for reports”, which has no end date yet.',
+  )
+  // Another period would not help, and nor would other people.
+  expect(within(first).queryByRole('button')).toBeNull()
+  within(first).getByRole('link', { name: 'Dark mode for reports' })
+  cleanup()
+  // One of a later period has its place there.
+  const later = await projectCalled('Sharing outside the company')
+  await tracker.setWaitsFor(a.project.id, endless.project.id, false)
+  await tracker.setWaitsFor(a.project.id, later.project.id, true)
+  within(await textFor(titles[0])).getByRole('button', { name: /^Move to Cycle 8/ })
+  cleanup()
+  const second = await textFor(titles[1])
+  expect(second.textContent).toMatch(
+    /It waits for “Team invitations without support”, until May 12\. After that, it does not fit by /,
+  )
+  within(second).getByRole('button', { name: /^Move to Cycle 8/ })
+  cleanup()
+  await tracker.updateProject(late.project.id, { dueOn: '2026-06-12' })
+  expect((await textFor(titles[1])).textContent).toContain(
+    'until Jun 12. That leaves no time in Cycle 7.',
+  )
+  cleanup()
+  // Someone can make a circle in the tracker.
+  await tracker.setWaitsFor(a.project.id, later.project.id, false)
+  await tracker.setWaitsFor(a.project.id, b.project.id, true)
+  await tracker.setWaitsFor(b.project.id, a.project.id, true)
+  expect((await textFor(titles[0])).textContent).toContain(
+    `It waits in a circle with “${titles[1]}”. One of them has to go first.`,
+  )
+})
+
+it('says why a project goes ahead of a more important one', async () => {
+  const first = await projectCalled('Import from other tools')
+  const next = await projectCalled('Import from spreadsheets')
+  await services.planStore.updatePlan(first.project.id, { durationWeeks: 1 })
+  await services.tracker.setWaitsFor(next.project.id, first.project.id, true)
+  const user = await open('#plan', 'Cycle 7')
+  await user.click(screen.getByRole('button', { name: 'Suggest a schedule' }))
+  screen.getByText(
+    /It goes ahead of its priority, because “Import from spreadsheets” waits for it\./,
+  )
+})
+
+it('warns while a bar moves before the end of a project it waits for, and when that end moves', async () => {
+  await open('#plan', 'Cycle 7')
+  const [first, next] = ['Team invitations without support', 'Activity history for admins']
+  // Its bar waits right after the other project, which ends on April 14.
+  dragBar(barOf(next), -7, null)
+  await screen.findByText(new RegExp(`It starts before “${first}” ends, Apr 14`))
+  fireEvent.keyDown(window, { key: 'Escape' })
+  const { project } = await projectCalled(next)
+  // One that is too early already is still too early a few days later.
+  await services.tracker.updateProject(project.id, { startOn: '2026-04-08' })
+  cleanup()
+  await open('#plan', 'Cycle 7')
+  dragBar(barOf(next), 5, null)
+  await screen.findByText(new RegExp(`It starts before “${first}” ends, Apr 14`))
+  fireEvent.keyDown(window, { key: 'Escape' })
+  await services.tracker.updateProject(project.id, { startOn: '2026-04-15' })
+  cleanup()
+  await open('#plan', 'Cycle 7')
+  dragBar(barOf(first), 7, null, 'end')
+  await screen.findByText(new RegExp(`“${next}” starts before “${first}” ends, Apr 21`))
 })

@@ -41,6 +41,7 @@ import {
   shortageOf,
 } from '../core/staffing.ts'
 import { turnsToKeep } from '../core/support.ts'
+import { heldUpBy, waitProblem } from '../core/waiting.ts'
 import { Refusal, type NewImage, type PeriodFields, type TeamFields } from '../ports.ts'
 import { descriptionKey, keepDraft } from './drafts.ts'
 import {
@@ -51,6 +52,7 @@ import {
   plural,
   shortText,
   spanText,
+  waitText,
 } from './parts.tsx'
 import {
   boardHref,
@@ -96,6 +98,26 @@ export const shortTexts = (next: PlannedProject, workspace: Workspace): string[]
   return shortage && shortage.has < hadBefore ? [shortText(shortage)] : []
 }
 
+/**
+ * What starts too early for a project it waits for once a project is like this: this one, also when it
+ * already did and only moved, or one that waits for it and now has another problem than before.
+ */
+export const waitTexts = (next: PlannedProject, workspace: Workspace): string[] => {
+  const isNext = (one: PlannedProject) => one.project.id === next.project.id
+  const projects = workspace.projects.map((one) => (isNext(one) ? next : one))
+  const textOf = (planned: PlannedProject | undefined, whole: Workspace): string => {
+    const wait = planned && waitProblem(planned, whole)
+    return wait ? waitText(wait, workspace.today) : ''
+  }
+  return [next, ...heldUpBy(next, projects)].flatMap((one) => {
+    const before = workspace.projects.find(({ project }) => project.id === one.project.id)
+    const text = textOf(one, { ...workspace, projects })
+    const isMoved = isNext(one) && before?.project.startOn !== next.project.startOn
+    if (text === '' || (text === textOf(before, workspace) && !isMoved)) return []
+    return [`${isNext(one) ? 'It' : `“${one.project.title}”`} ${text}`]
+  })
+}
+
 /** What a message adds about people and their other projects once a project is like this, or nothing. */
 export const sideEffects = (next: PlannedProject, workspace: Workspace): string => {
   const { nameOf, today } = workspace
@@ -108,6 +130,7 @@ export const sideEffects = (next: PlannedProject, workspace: Workspace): string 
     ),
     ...pauseTexts(next, workspace),
     ...shortTexts(next, workspace),
+    ...waitTexts(next, workspace),
   ]
     .map((text) => ` ${text}.`)
     .join('')

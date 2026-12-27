@@ -10,6 +10,7 @@ import {
 } from './model.ts'
 import { projectState } from './planning.ts'
 import { areAllDone, FORECAST_NEEDS, forecastFinish, progressOn } from './progress.ts'
+import { waitProblem, type Wait } from './waiting.ts'
 import { endsAfterPeriod, expectedFinish, shortageOf, type Shortage } from './staffing.ts'
 
 export type Signal =
@@ -25,6 +26,7 @@ export type Signal =
   | { kind: 'blocked'; issues: number }
   | ({ kind: 'short-of-time' } & Shortage)
   | { kind: 'ends-after-period' }
+  | { kind: 'waits'; wait: Wait }
 
 const STALLED_AFTER_DAYS = 7
 const SCOPE_GROWTH = 0.2
@@ -68,7 +70,8 @@ const isUnstaffed = ({ plan, period }: PlannedProject): boolean =>
 
 /**
  * What deserves a conversation, most urgent first. Only active projects have signals, except the ones
- * that are most useful before the project starts: dates that do not fit, and people who left the team.
+ * that are most useful before the project starts: dates that do not fit, also with those of a project it
+ * waits for, and people who left the team.
  */
 export const signalsFor = (planned: PlannedProject, whole: WholePlan): Signal[] => {
   const { today } = whole
@@ -78,6 +81,8 @@ export const signalsFor = (planned: PlannedProject, whole: WholePlan): Signal[] 
   const shortage = shortageOf(planned, whole)
   if (shortage) signals.push({ kind: 'short-of-time', ...shortage })
   if (endsAfterPeriod(planned, today)) signals.push({ kind: 'ends-after-period' })
+  const wait = waitProblem(planned, whole)
+  if (wait) signals.push({ kind: 'waits', wait })
   const state = projectState(project, today)
   const hasPeople = plan.personIds.length > 0
   if (isUnstaffed(planned) && (state === 'active' || (state === 'not-started' && hasPeople))) {
