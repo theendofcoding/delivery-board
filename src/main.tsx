@@ -17,7 +17,21 @@ createRoot(root).render(
     {isGithub ? (
       <App services={createGithubServices()} sampleHref="?sample" />
     ) : (
-      <App services={createSampleServices()} notice="Sample data" />
+      <App
+        services={createSampleServices()}
+        notice={
+          <>
+            Sample data.{' '}
+            <a
+              href="https://github.com/theendofcoding/delivery-board"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Get the code
+            </a>
+          </>
+        }
+      />
     )}
   </StrictMode>,
 )

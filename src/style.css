@@ -260,6 +260,17 @@ input[type='checkbox'] {
 .top small {
   color: #bcd9db;
 }
+.top small a {
+  padding: 10px 0;
+  font-weight: inherit;
+  text-decoration: underline;
+}
+/* It would take a row of its own. */
+@media (width <= 950px) {
+  .top small {
+    display: none;
+  }
+}
 .theme {
   display: grid;
   place-items: center;
@@ -2628,10 +2639,6 @@ dialog.wide {
   }
   .top .where {
     column-gap: 6px;
-  }
-  /* It would take a row of its own. */
-  .top small {
-    display: none;
   }
   .top .where a {
     padding-inline: 0;

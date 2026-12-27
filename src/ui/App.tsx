@@ -295,7 +295,7 @@ const Page = ({
   workspace,
   children,
 }: {
-  about: string | null
+  about: ReactNode
   bar?: ReactNode
   hash?: string
   workspace?: Workspace
@@ -349,7 +349,7 @@ const Loaded = ({
 }: {
   hash: string
   workspace: Workspace
-  about: string | null
+  about: ReactNode
   sampleHref: string | null
 }) => {
   useNoFileDrops()
@@ -475,8 +475,8 @@ export const App = ({
   sampleHref = null,
 }: {
   services: Services
-  /** A short text at the top of every page, on a wide screen. */
-  notice?: string | null
+  /** A short text at the top of every page, on a wide screen. It can have a link. */
+  notice?: ReactNode
   /** Where someone can look around without a tracker. */
   sampleHref?: string | null
 }) => {

@@ -2,7 +2,7 @@
 
 A small planning and progress tool for software teams. It sits on top of the tracker you already have: your issues stay there, and this tool adds the plan.
 
-> **Status: early.** It works with GitHub today, on your computer or on a private server for a team, and with sample data anywhere. Jira and Linear are not connected yet, but it is [built so that they can be](#connect-another-tracker).
+> **Status: early.** It works with GitHub today, on your computer or on a private server for a team, and with sample data anywhere. Jira and Linear are not connected yet, but it is [built so that they can be](#connect-another-tracker). They are on the [wishlist](#wishlist).
 
 ## Why
 
@@ -10,7 +10,7 @@ Trackers are good at keeping issues. They are less good at the questions a team 
 
 This tool answers them with as little process as possible. Put the projects in priority order, say about how many weeks each one takes, and count finished issues. No story points, no estimates in hours, no logged time. It says "project" and "issue", like Linear. [A small table](SPEC.md#what-other-tools-call-them) says what they are in your tracker.
 
-It puts into practice the process from the book [_The End of Coding_](https://theendofcoding.com). It also shows a point the book makes: when your tools are in the way, building your own takes days now, not months. One person and a coding agent built this one in a few days. So copy it, and [make it yours](#make-it-yours).
+It puts into practice the process from the new edition of the book [_The End of Coding_](https://theendofcoding.com), which is not out yet. It also shows a point the book makes: when your tools are in the way, building your own takes days now, not months. One person and a coding agent built this one in a few days. So copy it, and [make it yours](#make-it-yours).
 
 ## What it answers
 
@@ -27,7 +27,7 @@ It is not enough for a project with a firm date and high risk. Those need a deta
 
 ## Try it
 
-There is a demo with sample data at [theendofcoding.com/delivery-board](https://theendofcoding.com/delivery-board).
+A demo with sample data will open at theendofcoding.com/delivery-board, together with the new edition of the book.
 
 To run it yourself, you need Node.js 22.22.2 or later.
 
@@ -114,6 +114,17 @@ The rules are plain functions in [src/core](src/core), with tests next to them, 
 - **Estimates and logged time, for high-risk projects:** add the fields to `Issue` in `src/core/model.ts`, read them in your tracker's adapter, and count hours instead of issues in `src/core/progress.ts`. The chart and the expected finish work the same way with hours. Only their labels change, and how much finished work the expected finish waits for.
 
 Change [SPEC.md](SPEC.md) first, then ask your coding agent to make the code match it.
+
+## Wishlist
+
+What we would like to add next. Each is in the issues with the label [`project`](https://github.com/theendofcoding/delivery-board/labels/project), so this tool can plan its own work:
+
+- **Intake:** collect ideas for projects, review them, and rank them by value and strategy, with an agent that proposes the order and gives its reasons.
+- **History of the plan:** what changed in scope, dates, and priority, when, and why.
+- **Reports:** a summary for leadership of what changed over a period, written from that history.
+- **Jira,** and then **Linear,** as two more trackers.
+
+There are no dates, and no promises. If you need one of these now, [add it to your copy](#make-it-yours).
 
 ## Contributing
 
