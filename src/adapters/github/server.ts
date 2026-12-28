@@ -60,7 +60,7 @@ const saveWithImages = async (request: string): Promise<string> => {
   // Only what `gh` cannot take for an option of its own.
   if (!Number.isInteger(number) || number < 1) throw new Error('Unknown issue')
   if (files.some(({ name }) => !/^image-\d+\.[a-z]+$/.test(name))) throw new Error('Unknown file')
-  const folder = await mkdtemp(join(tmpdir(), 'delivery-board-'))
+  const folder = await mkdtemp(join(tmpdir(), 'plankeeper-'))
   try {
     await Promise.all(files.map(({ name, data }) => writeFile(join(folder, name), data, 'base64')))
     const { code, problem } = await runGh(

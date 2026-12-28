@@ -384,7 +384,7 @@ it('has a link for every page, and goes back and forward', async () => {
   await waitFor(() => {
     expect(window.location.hash).toBe('#people-core-8')
   })
-  expect(document.title).toBe('Cycle 8, Core team · Delivery Board')
+  expect(document.title).toBe('Cycle 8, Core team · Plankeeper')
 
   // The Team page says nothing about a period, so the plan is still on the same one after it.
   await user.click(screen.getByRole('link', { name: 'Team' }))

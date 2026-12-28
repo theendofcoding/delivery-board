@@ -1,5 +1,5 @@
 {
-  "name": "delivery-board",
+  "name": "plankeeper",
   "version": "0.0.0",
   "private": true,
   "description": "A small planning and progress tool that sits on top of an issue tracker.",

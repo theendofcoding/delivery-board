@@ -1,6 +1,4 @@
-# Delivery Board: specification
-
-"Delivery Board" is a working name.
+# Plankeeper: specification
 
 A small planning and progress tool that sits on top of a tracker (GitHub today, with Jira and Linear on the wishlist). The tracker keeps the issues. This tool keeps the plan, shows progress, and runs the team's weekly review.
 
