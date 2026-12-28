@@ -308,8 +308,8 @@ const Page = ({
         Plankeeper
       </strong>
       {bar}
+      {about !== null && <small>{about}</small>}
       <p className="where">
-        {about !== null && <small>{about}</small>}
         {workspace && workspace.sources.length > 0 && (
           <a
             href={SOURCES_HREF}
@@ -475,7 +475,7 @@ export const App = ({
   sampleHref = null,
 }: {
   services: Services
-  /** A short text at the top of every page, on a wide screen. It can have a link. */
+  /** A short text at the top of every page. It can have links. */
   notice?: ReactNode
   /** Where someone can look around without a tracker. */
   sampleHref?: string | null
