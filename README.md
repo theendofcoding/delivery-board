@@ -1,4 +1,6 @@
-# Delivery Board
+<img src="src/icon.svg" alt="" width="72" height="72" />
+
+# Plankeeper
 
 A small planning and progress tool for software teams. It sits on top of the tracker you already have: your issues stay there, and this tool adds the plan.
 
@@ -9,6 +11,8 @@ A small planning and progress tool for software teams. It sits on top of the tra
 Trackers are good at keeping issues. They are less good at the questions a team asks every week: does this fit, who does it, and what is stuck?
 
 This tool answers them with as little process as possible. Put the projects in priority order, say about how many weeks each one takes, and count finished issues. No story points, no estimates in hours, no logged time. It says "project" and "issue", like Linear. [A small table](SPEC.md#what-other-tools-call-them) says what they are in your tracker.
+
+The name says what it does: your tracker keeps the issues, and Plankeeper keeps the plan. A keep is also the strongest tower of a castle, which is where the logo comes from.
 
 It puts into practice the process from the new edition of the book [_The End of Coding_](https://theendofcoding.com), which is not out yet. It also shows a point the book makes: when your tools are in the way, building your own takes days now, not months. One person and a coding agent built this one in a few days. So copy it, and [make it yours](#make-it-yours).
 
@@ -27,7 +31,7 @@ It is not enough for a project with a firm date and high risk. Those need a deta
 
 ## Try it
 
-A demo with sample data will open at theendofcoding.com/delivery-board, together with the new edition of the book.
+A demo with sample data will open at theendofcoding.com/plankeeper, together with the new edition of the book.
 
 To run it yourself, you need Node.js 22.22.2 or later.
 
@@ -117,7 +121,7 @@ Change [SPEC.md](SPEC.md) first, then ask your coding agent to make the code mat
 
 ## Wishlist
 
-This tool does what it was built for: it shows the core of the book's process at work. It may keep growing, or it may stay as it is: there is no fixed roadmap, and there are no dates. These features would make it more complete. Each is an open [issue with the label `project`](https://github.com/theendofcoding/delivery-board/labels/project), so this tool can plan its own work:
+This tool does what it was built for: it shows the core of the book's process at work. It may keep growing, or it may stay as it is: there is no fixed roadmap, and there are no dates. These features would make it more complete. Each is an open [issue with the label `project`](https://github.com/theendofcoding/plankeeper/labels/project), so this tool can plan its own work:
 
 - **A sign-in of its own,** with your company's account, such as Okta. A public address would then only need HTTPS in front, not something that checks who gets in, and the tool would know who made a change.
 - **Intake:** collect ideas for projects, review them, and rank them by value and strategy, with an agent that proposes the order and gives its reasons.

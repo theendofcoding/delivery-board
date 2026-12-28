@@ -22,11 +22,7 @@ createRoot(root).render(
         notice={
           <>
             Sample data, not saved.{' '}
-            <a
-              href="https://github.com/theendofcoding/delivery-board"
-              target="_blank"
-              rel="noreferrer"
-            >
+            <a href="https://github.com/theendofcoding/plankeeper" target="_blank" rel="noreferrer">
               Get the code
             </a>
           </>

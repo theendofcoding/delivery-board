@@ -305,7 +305,7 @@ const Page = ({
     <header className="top">
       <strong>
         <img src={icon} alt="" />
-        Delivery Board
+        Plankeeper
       </strong>
       {bar}
       <p className="where">
@@ -378,7 +378,7 @@ const Loaded = ({
   const place = screen.view === 'plan' ? screen.view : `${screen.view} ${screen.slug ?? ''}`
 
   useEffect(() => {
-    document.title = `${title} · Delivery Board`
+    document.title = `${title} · Plankeeper`
   }, [title])
   useEffect(() => {
     if (isFirstVisit()) window.scrollTo(0, 0)

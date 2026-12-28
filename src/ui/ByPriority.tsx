@@ -30,7 +30,7 @@ type Shared = { period: Period; workspace: Workspace; drag: BarDrag }
 const BAR_TOP = '18px'
 
 /** What someone drags by its number, for the backlog below. */
-export const DRAGGED_PROJECT = 'application/x-delivery-board-project'
+export const DRAGGED_PROJECT = 'application/x-plankeeper-project'
 
 /** " (was Jan 6)", when an end date is not the one that people counted on. */
 const wasText = (planned: Pick<PlannedProject, 'project' | 'plan'>, today: Day): string => {

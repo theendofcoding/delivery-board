@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-const keyFor = (name: string) => `delivery-board ${name}`
+const keyFor = (name: string) => `plankeeper ${name}`
 
 const read = (name: string): string | null => {
   try {
