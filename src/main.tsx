@@ -10,7 +10,7 @@ if (!root) throw new Error('Missing #app element')
 
 /** Only `npm run dev` and `npm start` have the part that asks GitHub. */
 const hasServer = import.meta.env.DEV || import.meta.env.MODE === 'server'
-/** Built with `--mode demo`: the copy on the website of the book, which needs a way back to it. */
+/** Built with `--mode demo`: the copy on the website of the book, which has a page about this tool. */
 const isWebsiteDemo = import.meta.env.MODE === 'demo'
 const isGithub = hasServer && !new URLSearchParams(window.location.search).has('sample')
 
@@ -35,7 +35,7 @@ createRoot(root).render(
               {isWebsiteDemo && (
                 <>
                   {' · '}
-                  <a href="/">Back to the book</a>
+                  <a href="/plankeeper">What is this?</a>
                 </>
               )}
             </span>

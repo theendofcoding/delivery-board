@@ -31,7 +31,7 @@ It is not enough for a project with a firm date and high risk. Those need a deta
 
 ## Try it
 
-**[Open the demo](https://theendofcoding.com/plankeeper)**. It has sample data, and there is nothing to install or sign up for. Changes reset when you reload.
+**[Open the demo](https://theendofcoding.com/plankeeper/demo)**. It has sample data, and there is nothing to install or sign up for. Changes reset when you reload.
 
 To run it yourself, you need Node.js 22.22.2 or later.
 
