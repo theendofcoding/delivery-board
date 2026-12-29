@@ -258,17 +258,29 @@ input[type='checkbox'] {
   margin-inline-start: auto;
 }
 .top small {
+  margin-inline-start: auto;
   color: #bcd9db;
+}
+.top small + .where {
+  margin-inline-start: 0;
 }
 .top small a {
   padding: 10px 0;
   font-weight: inherit;
   text-decoration: underline;
 }
-/* It would take a row of its own. */
-@media (width <= 950px) {
+/* The links stay together when the text is wider than a phone. */
+.top small span {
+  white-space: nowrap;
+}
+/* No room next to the menu, so it gets a row of its own. */
+@media (width <= 1150px) {
   .top small {
-    display: none;
+    order: 1;
+    flex-basis: 100%;
+  }
+  .top small + .where {
+    margin-inline-start: auto;
   }
 }
 .theme {

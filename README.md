@@ -14,7 +14,7 @@ This tool answers them with as little process as possible. Put the projects in p
 
 The name says what it does: your tracker keeps the issues, and Plankeeper keeps the plan. A keep is also the strongest tower of a castle, which is where the logo comes from.
 
-It puts into practice the process from the new edition of the book [_The End of Coding_](https://theendofcoding.com), which is not out yet. It also shows a point the book makes: when your tools are in the way, building your own takes days now, not months. One person and a coding agent built this one in a few days. So copy it, and [make it yours](#make-it-yours).
+It puts into practice the process from the new edition of the book [_The End of Coding_](https://theendofcoding.com), which is free to read online. It also shows a point the book makes: when your tools are in the way, building your own takes days now, not months. One person and a coding agent built this one in a few days. So copy it, and [make it yours](#make-it-yours).
 
 ## What it answers
 
@@ -31,7 +31,7 @@ It is not enough for a project with a firm date and high risk. Those need a deta
 
 ## Try it
 
-A demo with sample data will open at theendofcoding.com/plankeeper, together with the new edition of the book.
+**[Open the demo](https://theendofcoding.com/plankeeper/demo)**. It has sample data, and there is nothing to install or sign up for. Changes reset when you reload.
 
 To run it yourself, you need Node.js 22.22.2 or later.
 
@@ -40,7 +40,7 @@ npm install
 npm run dev
 ```
 
-Then open <http://localhost:3100/?sample>. Changes reset when you reload.
+Then open <http://localhost:3100/?sample>, which has the same sample data.
 
 To see an end date slip, open “Team invitations without support”, which is on track, and add two issues. Each one says how much later the project is expected. The warning shows on its page and in the plan, and the chart shows both the added work and the later finish.
 
@@ -104,7 +104,7 @@ To add one:
 2. Give every project and issue an `id` that never changes, because plans and links use it. Its `key` is only shown.
 3. Give it texts as Markdown, and take them as Markdown. Upload the images that come with a text, and put their new address in it.
 4. Map your tracker's statuses to the five in `src/core/model.ts`, and its timestamps to days with `dayOf` in `src/core/day.ts`.
-5. Give your `Services` to the app in `src/main.tsx`: the tracker, the sources, the plan store, and what day it is. The `notice` there is a short text at the top, on a wide screen.
+5. Give your `Services` to the app in `src/main.tsx`: the tracker, the sources, the plan store, and what day it is. The `notice` there is a short text at the top.
 
 The tool never copies issues into the `PlanStore`, so any small database will do.
 
