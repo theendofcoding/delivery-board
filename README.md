@@ -14,7 +14,7 @@ This tool answers them with as little process as possible. Put the projects in p
 
 The name says what it does: your tracker keeps the issues, and Plankeeper keeps the plan. A keep is also the strongest tower of a castle, which is where the logo comes from.
 
-It puts into practice the process from the new edition of the book [_The End of Coding_](https://theendofcoding.com), which is free to read online. It also shows a point the book makes: when your tools are in the way, building your own takes days now, not months. One person and a coding agent built this one in a few days. So copy it, and [make it yours](#make-it-yours).
+It puts into practice the process from the book [_The End of Coding_](https://theendofcoding.com), which is free to read online. It also shows a point the book makes: when your tools are in the way, building your own takes days now, not months. One person and a coding agent built this one in a few days. So copy it, and [make it yours](#make-it-yours).
 
 ## What it answers
 
