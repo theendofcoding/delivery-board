@@ -25,6 +25,7 @@ For coding agents and people. [README.md](README.md) says what the tool is for, 
 | Priorities, project states, dates                                         | `src/core/planning.ts`                          |
 | Which periods there are, and their names                                  | `src/core/periods.ts`                           |
 | What moving a bar does                                                    | `src/core/moving.ts`                            |
+| How lists are sorted by more than one thing                               | `src/core/sorting.ts`                           |
 | What an adapter must do                                                   | `src/ports.ts`                                  |
 | The demo                                                                  | `src/adapters/sample/data.ts`                   |
 | Projects and issues in GitHub, and their history                          | `src/adapters/github/tracker.ts`                |
@@ -75,7 +76,11 @@ For coding agents and people. [README.md](README.md) says what the tool is for, 
 
 ## Style
 
-- Strict TypeScript, with no `any` and no disabled lint rules in the code. An exception goes in `eslint.config.ts`, with its reason. Cast only where a library's own types are too loose.
+- Strict TypeScript, with the lint rules of [properties-file](https://github.com/properties-file/properties-file/blob/main/eslint/config.ts), except those that only matter to a library. `eslint.config.ts` says which kinds, and why. Types are contracts: no `any`, no casts, and every named function says what it returns.
+- A comment cannot switch a lint rule off. An exception goes in `eslint.config.ts`, with its reason.
+- What GitHub answers, and what is in the saved files, gets its type in `src/adapters/github/trusted.ts`. It is the only place with a cast.
+- Errors are values: `noThrow` in `src/noThrow.ts` returns what was thrown, and `try` is refused everywhere else.
+- A name of a boolean reads as a yes or no: `isLate`, `canStartOn`. Saving is not one. It answers `'saved'` or `'not-saved'`.
 - Comment on what the code cannot say: why a rule exists, or what a value means. Skip the rest.
 - Text on screen is plain and short, for someone who has never read the spec. Dates and numbers are rounded.
 - Test the core with small, exact cases, built with `src/core/testing.ts`. The tests in `src/ui` use the real app the way a person does, for what the core cannot cover. There is one file for each screen, and `src/ui/testing.tsx` opens the app for them.

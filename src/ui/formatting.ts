@@ -2,17 +2,24 @@
  * Texts are Markdown, which GitHub and Linear keep as it is. An adapter for Jira has to turn it into
  * Jira's own format and back. So the editor only has what all of them know.
  */
-import Code from '@tiptap/extension-code'
-import Image from '@tiptap/extension-image'
-import Link from '@tiptap/extension-link'
+import { Code } from '@tiptap/extension-code'
+import { Image } from '@tiptap/extension-image'
+import { Link } from '@tiptap/extension-link'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import { Selection } from '@tiptap/extensions'
-import { DOMParser as Reader, Node as Doc, type Mark } from '@tiptap/pm/model'
+import { Node as EditorNode, type Mark, DOMParser as Reader } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
-import { getSchema, InputRule, Node, type Extensions, type JSONContent } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
-import MarkdownIt from 'markdown-it'
+import {
+  type Attributes,
+  type Extensions,
+  getSchema,
+  InputRule,
+  type JSONContent,
+  Node,
+} from '@tiptap/react'
+import { StarterKit } from '@tiptap/starter-kit'
+import MarkdownIt, { type Token } from 'markdown-it'
 import { MarkdownSerializer } from 'prosemirror-markdown'
 
 /** The address that an image has in the text, for when someone copies it from the screen. */
@@ -23,9 +30,9 @@ export const ZOOM = 'data-zoom'
 const NOTE = 'data-note'
 
 /** What can tag someone. Whether it does is for the tracker to say. */
-export const TAG = /(?<![\w@/.-])@\w+(?:-+\w+)*/g
+export const TAG = /(?<![\w@/.-])@\w+(?:-+\w+)*/gu
 /** Nobody is tagged in code, or in a link. */
-export const canTag = (place: Doc | null, marks: readonly Mark[]): boolean =>
+export const canTag = (place: EditorNode | null, marks: readonly Mark[]): boolean =>
   place?.type.spec.code !== true &&
   marks.every(({ type }) => type.spec.code !== true && type.name !== 'link')
 
@@ -46,21 +53,26 @@ const Note = Node.create({
 
 /** Typed after a bullet, "[ ]" makes that one item a check. The library only knows it on its own. */
 const checkRule = new InputRule({
-  find: /^\[([ xX])\]\s$/,
-  handler: ({ state, range, match: [, sign] }) => {
+  find: /^\[([ x])\]\s$/iu,
+  handler: ({ state, range, match }) => {
+    const [, sign] = match
     const { tr, schema, selection } = state
     const { $from } = selection
     const list = $from.node(-2)
-    if ($from.depth < 3 || list.type.name !== 'bulletList' || $from.index(-1) > 0) return null
+    if ($from.depth < 3 || list.type.name !== 'bulletList' || $from.index(-1) > 0) {
+      return null
+    }
     const [start, at] = [$from.before(-2), $from.index(-2)]
     tr.delete(range.from, range.to)
     const item = tr.doc.resolve(range.from).node(-1)
     const all = list.children
-    const listOf = (items: readonly Doc[]) =>
+    const listOf = (items: readonly EditorNode[]): EditorNode[] =>
       items.length === 0 ? [] : [list.type.create(list.attrs, items)]
     const check = schema.nodes.taskItem?.create({ checked: sign !== ' ' }, item.content)
     const checks = check && schema.nodes.taskList?.create(null, check)
-    if (!checks) return null
+    if (!checks) {
+      return null
+    }
     const before = listOf(all.slice(0, at))
     tr.replaceWith(start, start + tr.doc.resolve(range.from).node(-2).nodeSize, [
       ...before,
@@ -79,28 +91,25 @@ export const formatting = (urlOf: (address: string) => string): Extensions => [
   // Markdown has no underline.
   StarterKit.configure({ link: false, underline: false, code: false }),
   Link.extend({
-    addInputRules() {
-      return [
-        new InputRule({
-          find: /(?<!!)\[([^[\]]+)\]\((https?:\/\/[^\s)]+)\)$/,
-          handler: ({ state, range, match: [, text = '', href = ''] }) => {
-            state.tr
-              .replaceWith(
-                range.from,
-                range.to,
-                state.schema.text(text, [this.type.create({ href })]),
-              )
-              .removeStoredMark(this.type)
-          },
-        }),
-      ]
-    },
+    addInputRules: () => [
+      new InputRule({
+        find: /(?<!!)\[([^[\]]+)\]\((https?:\/\/[^\s)]+)\)$/u,
+        handler: ({ state, range, match }) => {
+          const [, text = '', href = ''] = match
+          const { tr, schema } = state
+          const link = schema.mark('link', { href })
+          tr.replaceWith(range.from, range.to, schema.text(text, [link])).removeStoredMark(link)
+        },
+      }),
+    ],
     // How a link looks and opens is not for the text of someone else to say.
     addAttributes() {
-      const all = Object.entries((this.parent?.() ?? {}) as Record<string, object>)
-      const isOurs = (name: string) => name !== 'href' && name !== 'title'
+      const inherited: Attributes = this.parent?.() ?? {}
       return Object.fromEntries(
-        all.map(([name, one]) => [name, isOurs(name) ? { ...one, parseHTML: () => null } : one]),
+        Object.entries(inherited).map(([name, one]) => [
+          name,
+          name === 'href' || name === 'title' ? one : { ...one, parseHTML: () => null },
+        ]),
       )
     },
     // Around an image on the screen, a link only opens it.
@@ -113,7 +122,7 @@ export const formatting = (urlOf: (address: string) => string): Extensions => [
   }).configure({
     openOnClick: false,
     // "README.md" is a file, and not a website.
-    shouldAutoLink: (url) => /^https?:/.test(url),
+    shouldAutoLink: (url) => /^https?:/u.test(url),
     HTMLAttributes: { target: '_blank', rel: 'noreferrer' },
   }),
   // Also inside a link, or in bold.
@@ -154,22 +163,28 @@ html.normalizeLink = (address) => address
 html.normalizeLinkText = (address) => address
 
 /** An item can still be empty. */
-const CHECK = /^\[[ xX]\](?: |$)/
+const CHECK = /^\[[ x]\](?: |$)/iu
+const isCheck = (text: Token | undefined): boolean =>
+  text?.type === 'inline' && CHECK.test(text.content)
 html.core.ruler.after('inline', 'checklists', ({ tokens }) => {
-  type Token = (typeof tokens)[number]
   const lists: { list: Token; items: { item: Token; text: Token | undefined }[] }[] = []
   tokens.forEach((token, index) => {
-    if (token.type.endsWith('_list_open')) lists.push({ list: token, items: [] })
+    if (token.type.endsWith('_list_open')) {
+      lists.push({ list: token, items: [] })
+    }
     // After an item comes its paragraph, and then its text.
-    if (token.type === 'list_item_open')
+    if (token.type === 'list_item_open') {
       lists.at(-1)?.items.push({ item: token, text: tokens[index + 2] })
-    if (!token.type.endsWith('_list_close')) return
+    }
+    if (!token.type.endsWith('_list_close')) {
+      return
+    }
     const { list, items = [] } = lists.pop() ?? {}
-    const isCheck = ({ text }: { text: Token | undefined }) =>
-      text?.type === 'inline' && CHECK.test(text.content)
-    if (!items.some(isCheck)) return
+    if (items.every(({ text }) => !isCheck(text))) {
+      return
+    }
     // GitHub also has checks in a list with numbers, or next to other items. The editor does not.
-    if (token.type !== 'bullet_list_close' || !items.every(isCheck)) {
+    if (token.type !== 'bullet_list_close' || items.some(({ text }) => !isCheck(text))) {
       list?.attrSet('data-mixed', '')
       return
     }
@@ -178,17 +193,19 @@ html.core.ruler.after('inline', 'checklists', ({ tokens }) => {
       item.attrSet('data-type', 'taskItem')
       item.attrSet('data-checked', String(text?.content.startsWith('[ ]') !== true))
       const first = text?.children?.[0]
-      if (first) first.content = first.content.replace(CHECK, '')
+      if (first) {
+        first.content = first.content.replace(CHECK, '')
+      }
     }
   })
 })
 /** With these, a page hides the text that follows, such as in "Set the <title> of the page". */
 const HIDING =
-  /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext|template|noscript|object)[\s/>])/gi
+  /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext|template|noscript|object)[\s/>])/giu
 html.renderer.rules.html_inline = (tokens, index) =>
   (tokens[index]?.content ?? '')
     .replaceAll(
-      /<!--[\s\S]*?-->/g,
+      /<!--[\s\S]*?-->/gu,
       (note) => `<span ${NOTE}="${html.utils.escapeHtml(note)}"></span>`,
     )
     .replaceAll(HIDING, '&lt;')
@@ -198,52 +215,76 @@ const pageOf = (text: string): string =>
   // The last line of code ends here, and does not start another one.
   html.render(text).replaceAll('\n</code></pre>', '</code></pre>')
 
-export const documentOf = (text: string): Doc =>
+export const documentOf = (text: string): EditorNode =>
   Reader.fromSchema(schema).parse(new DOMParser().parseFromString(pageOf(text), 'text/html').body)
-export const fromMarkdown = (text: string): JSONContent => documentOf(text).toJSON() as JSONContent
+
+/** The library's own type for this is `any`. */
+const isContent = (value: unknown): value is JSONContent =>
+  typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string'
+export const fromMarkdown = (text: string): JSONContent => {
+  const content: unknown = documentOf(text).toJSON()
+  if (!isContent(content)) {
+    throw new Error('A text came out of the reader without its content.')
+  }
+  return content
+}
 
 /** A link that shows its own address. After a letter, it is only a link with its brackets. */
-const isBare = (link: Mark, parent: Doc, index: number): boolean => {
+const isBare = (link: Mark, parent: EditorNode, index: number): boolean => {
   const { text } = parent.child(index)
   const before = index === 0 ? '' : (parent.child(index - 1).text ?? '')
   const isAlone = index + 1 === parent.childCount || !link.isInSet(parent.child(index + 1).marks)
-  return text === link.attrs.href && /^https?:/.test(text ?? '') && !/\w$/.test(before) && isAlone
+  return text === link.attrs.href && /^https?:/u.test(text ?? '') && !/\w$/u.test(before) && isAlone
 }
 let isBareNow = false
 let isInTable = false
 
 type Writer = ConstructorParameters<typeof MarkdownSerializer>[0][string]
 /** Right after another list, the other sign starts a new one. Markdown has no empty lines to part them. */
-const signOf = (parent: Doc, index: number): string => {
-  const isEmpty = ({ type, content }: Doc) => type.name === 'paragraph' && content.size === 0
+const signOf = (parent: EditorNode, index: number): string => {
+  const isEmpty = ({ type, content }: EditorNode): boolean =>
+    type.name === 'paragraph' && content.size === 0
   const last = parent.children.findLastIndex((one, at) => at < index && !isEmpty(one))
-  const isAfterList = last >= 0 && /^(bullet|task)List$/.test(parent.child(last).type.name)
+  const isAfterList = last !== -1 && /^(?:bullet|task)List$/u.test(parent.child(last).type.name)
   return isAfterList && signOf(parent, last) === '-' ? '*' : '-'
 }
 /** So that a text reads as it was typed. The library leaves "__tests__" and "1) a" as they are. */
 const escapeIn = (state: Parameters<Writer>[0], text: string, isStart: boolean): string => {
   const escaped = state
     .esc(text, isStart)
-    .replaceAll(/(?:\\?_){2,}/g, (run) => run.replaceAll('\\', '').replaceAll('_', '\\_'))
-  return isStart ? escaped.replace(/^(\s*\d+)\)/, '$1\\)') : escaped
+    .replaceAll(/(?:\\?_){2,}/gu, (run) => run.replaceAll('\\', '').replaceAll('_', '\\_'))
+  return isStart ? escaped.replace(/^(\s*\d+)\)/u, '$1\\)') : escaped
 }
 /** A sign with nothing after it would turn the line above it into a heading. */
 const leaveLine: (...args: Parameters<Writer>) => void = (state, node) => {
-  if (node.firstChild?.textContent === '' && node.firstChild.childCount === 1) state.write('')
+  if (node.firstChild?.textContent === '' && node.firstChild.childCount === 1) {
+    state.write('')
+  }
 }
 const items: Writer = (state, node) => {
   state.renderContent(node)
 }
 /** One more than inside the code, with a space when there are any. */
-const ticksAround = ({ text = '' }: Doc): [open: string, close: string] => {
-  const lengths = (text.match(/`+/g) ?? []).map(({ length }) => length)
+const ticksAround = ({ text = '' }: EditorNode): [open: string, close: string] => {
+  const lengths = (text.match(/`+/gu) ?? []).map(({ length }) => length)
   const ticks = '`'.repeat(Math.max(0, ...lengths) + 1)
   return lengths.length === 0 ? [ticks, ticks] : [`${ticks} `, ` ${ticks}`]
 }
-export type ImageFields = { src: string } & Record<
-  'alt' | 'title' | 'width' | 'height',
-  string | null
->
+type ImageFields = { src: string } & Record<'alt' | 'title' | 'width' | 'height', string | null>
+/** The library turns a text that looks like a number into one. */
+const fieldOf = ({ attrs }: EditorNode, name: keyof ImageFields): string | null =>
+  attrs[name] === null || attrs[name] === undefined ? null : String(attrs[name])
+export const imageFieldsOf = (image: EditorNode): ImageFields => ({
+  src: fieldOf(image, 'src') ?? '',
+  alt: fieldOf(image, 'alt'),
+  title: fieldOf(image, 'title'),
+  width: fieldOf(image, 'width'),
+  height: fieldOf(image, 'height'),
+})
+
+/** How many columns a row covers, with its merged cells. */
+const columnsOf = (row: EditorNode): number =>
+  row.children.reduce((sum, { attrs }) => sum + Number(attrs.colspan), 0)
 
 const writer = new MarkdownSerializer(
   {
@@ -263,7 +304,7 @@ const writer = new MarkdownSerializer(
     },
     codeBlock: (state, node) => {
       // Longer than any fence inside the code.
-      const lengths = (node.textContent.match(/`{3,}/g) ?? []).map(({ length }) => length + 1)
+      const lengths = (node.textContent.match(/`{3,}/gu) ?? []).map(({ length }) => length + 1)
       const fence = '`'.repeat(Math.max(3, ...lengths))
       state.write(`${fence}${String(node.attrs.language ?? '')}\n`)
       state.text(node.textContent, false)
@@ -296,11 +337,11 @@ const writer = new MarkdownSerializer(
     hardBreak: (state) => {
       state.write(isInTable ? '<br>' : '\n')
     },
-    image: (state, { attrs }) => {
-      const { src, alt, title, width, height } = attrs as ImageFields
+    image: (state, node) => {
+      const { src, alt, title, width, height } = imageFieldsOf(node)
       if (width === null && height === null) {
         const words = title === null ? '' : ` "${title.replaceAll('"', '\\"')}"`
-        const address = src.replaceAll(/[()]/g, '\\$&')
+        const address = src.replaceAll(/[()]/gu, '\\$&')
         state.write(`![${state.esc(alt ?? '')}](${address}${words})`)
         return
       }
@@ -317,32 +358,38 @@ const writer = new MarkdownSerializer(
     },
     table: (state, node) => {
       isInTable = true
-      const widthOf = (row: Doc) =>
-        row.children.reduce((sum, { attrs }) => sum + Number(attrs.colspan), 0)
       // Markdown has no merged cells. Without its empty ones, a row would lose what is below them.
-      const width = Math.max(...node.children.map(widthOf))
+      const width = Math.max(...node.children.map((row) => columnsOf(row)))
       node.forEach((row, _, index) => {
         const signs: string[] = []
         row.forEach((cell) => {
-          const { align } = cell.attrs as { align?: string | null }
+          const align: unknown = cell.attrs.align
           const left = align === 'left' || align === 'center' ? ':' : '-'
           signs.push(`${left}-${align === 'right' || align === 'center' ? ':' : '-'}`)
           state.write('| ')
           let isFirst = true
           // A cell of a website can have lists, which leave their lines here.
           cell.descendants((part) => {
-            if (!part.isTextblock) return true
-            if (!isFirst) state.write('<br>')
+            if (!part.isTextblock) {
+              return true
+            }
+            if (!isFirst) {
+              state.write('<br>')
+            }
             isFirst = false
             state.renderInline(part, false)
             return false
           })
           state.write(` ${'|  '.repeat(Number(cell.attrs.colspan) - 1)}`)
         })
-        state.write(`${'|  '.repeat(width - widthOf(row))}|`)
-        while (signs.length < width) signs.push('---')
+        state.write(`${'|  '.repeat(width - columnsOf(row))}|`)
+        while (signs.length < width) {
+          signs.push('---')
+        }
         state.ensureNewLine()
-        if (index > 0) return
+        if (index > 0) {
+          return
+        }
         state.write(`| ${signs.join(' | ')} |`)
         state.ensureNewLine()
       })
@@ -355,7 +402,7 @@ const writer = new MarkdownSerializer(
           ? parent.type.name === 'paragraph'
           : parent.child(index - 1).type.name === 'hardBreak'
       // Every second part is an address, and its signs mean nothing else.
-      text.split(/(https?:\/\/[^\s<>]+)/).forEach((part, at) => {
+      text.split(/(https?:\/\/[^\s<>]+)/u).forEach((part, at) => {
         const written = at % 2 === 1 ? part : escapeIn(state, part, isStart && at === 0)
         state.text(
           isInTable ? written.replaceAll('|', '\\|').replaceAll('\n', '<br>') : written,
@@ -379,38 +426,40 @@ const writer = new MarkdownSerializer(
         return isBareNow ? '' : '['
       },
       close: (_, { attrs }) =>
-        isBareNow ? '' : `](${String(attrs.href).replaceAll(/[()"]/g, '\\$&')})`,
+        isBareNow ? '' : `](${String(attrs.href).replaceAll(/[()"]/gu, '\\$&')})`,
       mixable: true,
     },
   },
   {
     hardBreakNodeName: 'hardBreak',
     // What would turn into a tag, or into another sign.
-    escapeExtraCharacters: /<(?=[a-z/!?])|&(?=#?\w+;)/gi,
+    escapeExtraCharacters: /<(?=[a-z/!?])|&(?=#?\w+;)/giu,
   },
 )
 
 export const toMarkdown = (content: JSONContent): string =>
-  writer.serialize(Doc.fromJSON(schema, content), { tightLists: true }).trim()
+  writer.serialize(EditorNode.fromJSON(schema, content), { tightLists: true }).trim()
 
 /** The space around a tag, and the paragraphs in a list, make no difference on screen. */
 const looksOf = (text: string): string =>
   pageOf(text)
-    .split(/(<pre>[\s\S]*?<\/pre>)/)
+    .split(/(<pre>[\s\S]*?<\/pre>)/u)
     .map((part, index) =>
       // In code, every space counts.
       index % 2 === 1
         ? part
         : part
-            .replaceAll(/<img ([^>]*?)\/?>/g, (_, fields: string) => {
-              const each = (fields.match(/[\w-]+="[^"]*"/g) ?? []).filter((one) => one !== 'alt=""')
-              return `<img ${each.toSorted().join(' ')}>`
+            .replaceAll(/<img ([^>]*?)\/?>/gu, (_, fields: string) => {
+              const each = (fields.match(/[\w-]+="[^"]*"/gu) ?? []).filter(
+                (one) => one !== 'alt=""',
+              )
+              return `<img ${each.toSorted((one, other) => one.localeCompare(other)).join(' ')}>`
             })
             // Bold around a link, or in it.
-            .replaceAll(/<(strong|em|s)>(<a [^>]*>)([^<]*)<\/a><\/\1>/g, '$2<$1>$3</$1></a>')
-            .replaceAll(/<\/?p>/g, ' ')
-            .replaceAll(/\s+/g, ' ')
-            .replaceAll(/ ?(<[^>]*>) ?/g, '$1')
+            .replaceAll(/<(strong|em|s)>(<a [^>]*>)([^<]*)<\/a><\/\1>/gu, '$2<$1>$3</$1></a>')
+            .replaceAll(/<\/?p>/gu, ' ')
+            .replaceAll(/\s+/gu, ' ')
+            .replaceAll(/ ?(<[^>]*>) ?/gu, '$1')
             .trim(),
     )
     .join('')
@@ -418,39 +467,42 @@ const looksOf = (text: string): string =>
  * Formulas, footnotes, quotes such as "[!NOTE]", addresses on a line of their own, and an address right before
  * the end of what is formatted. They would turn into something else without a sign.
  */
-const ONLY_GITHUB = /^\s*\$\$|\[\^|^\s*>\s*\[!|^\s*\[[^\]]+\]:|https?:\/\/\S+(?:~~|_)(?!\S)/m
+const ONLY_GITHUB = /^\s*\$\$|\[\^|^\s*>\s*\[!|^\s*\[[^\]]+\]:|https?:\/\/\S+(?:~~|_)(?!\S)/mu
+
+/** The items of a list can have any spaces before them. */
+const indentedLines = (text: string): number =>
+  text.match(/^[ \t]+(?![ \t]|[-*+] |\d+[.)] )/gmu)?.length ?? 0
 
 /**
  * Whether the spaces at the start of its lines mean more than Markdown knows, as in code, settings, or
  * the lines of an error.
  */
-export const isCode = (text: string): boolean => {
-  // The items of a list can have any spaces before them.
-  const indented = (one: string) => one.match(/^[ \t]+(?![ \t]|[-*+] |\d+[.)] )/gm)?.length ?? 0
-  return indented(text) > indented(toMarkdown(fromMarkdown(text)))
-}
+export const isCode = (text: string): boolean =>
+  indentedLines(text) > indentedLines(toMarkdown(fromMarkdown(text)))
 
-export const hasImages = (text: string): boolean => /!\[|<img/.test(text)
+export const hasImages = (text: string): boolean => /!\[|<img/u.test(text)
 
 /** Whether a text comes out of the editor as it went in. If not, someone changes it as Markdown. */
 export const canEdit = (text: string): boolean => {
-  if (ONLY_GITHUB.test(text)) return false
+  if (ONLY_GITHUB.test(text)) {
+    return false
+  }
   const after = toMarkdown(fromMarkdown(text))
   return looksOf(after) === looksOf(text) && toMarkdown(fromMarkdown(after)) === after
 }
 
-const checksOf = (text: string): string[] => pageOf(text).match(/data-checked="\w+"/g) ?? []
+const checksOf = (text: string): string[] => pageOf(text).match(/data-checked="\w+"/gu) ?? []
 
 /**
  * Checks one item of a checklist, or unchecks it. They count from 0, in the order of the text. It
  * changes nothing else, so it also works for a text that the editor would change.
  */
 export const withChecked = (text: string, index: number, isChecked: boolean): string => {
-  const wanted = checksOf(text).with(index, `data-checked="${isChecked}"`).join()
+  const wanted = checksOf(text).with(index, `data-checked="${isChecked}"`).join(',')
   const sign = isChecked ? '[x]' : '[ ]'
-  const changed = [...text.matchAll(/\[[ xX]\]/g)].map(
+  const changed = [...text.matchAll(/\[[ x]\]/giu)].map(
     (found) => text.slice(0, found.index) + sign + text.slice(found.index + 3),
   )
   // The same sign can be in code, or in the middle of a line.
-  return changed.find((one) => checksOf(one).join() === wanted) ?? text
+  return changed.find((one) => checksOf(one).join(',') === wanted) ?? text
 }

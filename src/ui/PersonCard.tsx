@@ -1,5 +1,5 @@
 /** Who someone is, for whoever clicks their name in a text. */
-import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
+import { type MouseEvent, type ReactElement, useLayoutEffect, useRef, useState } from 'react'
 import { isStarted } from '../core/board.ts'
 import { currentStatus, STATUS_LABELS } from '../core/model.ts'
 import type { Tracker } from '../ports.ts'
@@ -16,7 +16,7 @@ export const Face = ({
   name: string
   handle: string | null
   tracker: Tracker
-}) => {
+}): ReactElement => {
   const [failed, setFailed] = useState<string | null>(null)
   const url = handle === null ? null : tracker.profileOf(handle).imageUrl
   return (
@@ -54,7 +54,7 @@ export const PersonCard = ({
   issueId: string
   workspace: Workspace
   onClose: () => void
-}) => {
+}): ReactElement => {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const card = ref.current
@@ -83,14 +83,18 @@ export const PersonCard = ({
   ].join(', ')
   const [team] = theirs
   /** The card grows downward when its list opens, so what someone clicked stays, where there is room. */
-  const keepPlace = ({ currentTarget }: MouseEvent<HTMLElement>) => {
+  const keepPlace = ({ currentTarget }: MouseEvent<HTMLElement>): void => {
     const card = ref.current
-    if (!card) return
+    if (!card) {
+      return
+    }
     const { top, left, height } = card.getBoundingClientRect()
     // The list has opened by then, and nobody has seen it yet.
     requestAnimationFrame(() => {
       card.removeAttribute('style')
-      if (!currentTarget.closest('details')?.open) return
+      if (currentTarget.closest('details')?.open !== true) {
+        return
+      }
       // Near the end of the screen, it moves up to show a few of them.
       const needed = Math.min(card.scrollHeight, height + LIST_ROOM)
       const from = Math.max(Math.min(top, window.innerHeight - EDGE - needed), EDGE)
@@ -113,7 +117,9 @@ export const PersonCard = ({
       aria-label={name}
       onToggle={({ newState, target, currentTarget }) => {
         // The list in it has the same event.
-        if (target === currentTarget && newState === 'closed') onClose()
+        if (target === currentTarget && newState === 'closed') {
+          onClose()
+        }
       }}
     >
       <Face name={name} handle={handle} tracker={tracker} />

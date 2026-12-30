@@ -6,27 +6,30 @@ import { expect, it, vi } from 'vitest'
 import { addDays } from '../core/day.ts'
 import type { Source } from '../core/model.ts'
 import { Refusal } from '../ports.ts'
-import { projectHref, issueHref } from './route.ts'
-import { allProjects, projectCalled, open, services, setUp, slowAnswer, TODAY } from './testing.tsx'
+import { issueHref, projectHref } from './route.ts'
+import { allProjects, open, projectCalled, services, setUp, slowAnswer, TODAY } from './testing.tsx'
 
 setUp()
 
 const ACCESS = 'https://github.com/acme/web-app/settings/access'
 
 /** What the tracker says about its sources, for what the sample does not have. */
-const withSources = (change: (sources: Source[]) => Source[]) => {
+const withSources = (change: (sources: Source[]) => Source[]): void => {
   const { load } = services.tracker
   services.tracker.load = async () => {
     const answer = await load()
     return { ...answer, sources: change(answer.sources) }
   }
 }
-const withoutSources = async () => {
-  for (const { id } of (await services.tracker.load()).sources) await services.sources.remove(id)
+const withoutSources = async (): Promise<void> => {
+  const { sources } = await services.tracker.load()
+  for (const { id } of sources) {
+    await services.sources.remove(id)
+  }
 }
 
 /** Those with projects on a plan ask first. */
-const removeSource = async (user: UserEvent, name: string) => {
+const removeSource = async (user: UserEvent, name: string): Promise<void> => {
   await user.click(await screen.findByRole('button', { name: `Remove ${name}` }))
   await user.click(screen.getByRole('button', { name: 'Remove' }))
 }
@@ -43,7 +46,7 @@ it('adds a repository, and removes one with its projects', async () => {
     within(screen.getByRole('listbox', { name: 'repositories' }))
       .getAllByRole('option')
       .map((one) => [one.textContent, one.getAttribute('aria-disabled')]),
-  ).toEqual([
+  ).toStrictEqual([
     ['acme/website', 'false'],
     ['acme/data-platform', 'false'],
     ['acme/web-appAlready added', 'true'],
@@ -62,7 +65,7 @@ it('adds a repository, and removes one with its projects', async () => {
   await user.click(screen.getByRole('button', { name: 'Undo' }))
   await screen.findByRole('button', { name: 'Remove acme/mobile-app' })
   // Back in its place.
-  expect((await services.tracker.load()).sources.map(({ id }) => id)).toEqual([
+  expect((await services.tracker.load()).sources.map(({ id }) => id)).toStrictEqual([
     'web-app',
     'mobile-app',
     'website',
@@ -90,7 +93,7 @@ it('says that it is busy while the tracker reads, and closes the list', async ()
 it('goes on at the next repository after one is removed', async () => {
   const user = await open('#sources', 'Sources')
   await removeSource(user, 'acme/web-app')
-  await screen.findByText(/^Removed acme/)
+  await screen.findByText(/^Removed acme/u)
   expect(document.activeElement).toBe(
     screen.getByRole('button', { name: 'Remove acme/mobile-app' }),
   )
@@ -129,7 +132,7 @@ it('leaves the focus with someone who goes on before a repository is gone', asyn
   const field = screen.getByLabelText('Add a repository')
   await user.click(field)
   finish()
-  await screen.findByText(/^Removed acme/)
+  await screen.findByText(/^Removed acme/u)
   expect(document.activeElement).toBe(field)
 })
 
@@ -161,13 +164,13 @@ it('keeps the teams and their plans when every repository is removed', async () 
   const before = await services.planStore.load()
   const user = await open('#sources', 'Sources')
   await removeSource(user, 'acme/mobile-app')
-  await screen.findByText(/^Removed acme\/mobile-app/)
+  await screen.findByText(/^Removed acme\/mobile-app/u)
 
   // The team has its people, without the projects.
   await user.selectOptions(screen.getByLabelText('Team'), 'Mobile team')
   await user.click(screen.getByRole('link', { name: 'Team' }))
   await screen.findByRole('heading', { level: 1, name: 'Mobile team' })
-  expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(
+  expect(screen.getAllByRole('button', { name: /^Remove /u })).toHaveLength(
     before.teams.find(({ name }) => name === 'Mobile team')?.members.length ?? 0,
   )
 
@@ -177,14 +180,14 @@ it('keeps the teams and their plans when every repository is removed', async () 
   screen.getByText('Your teams and their plans are still here.')
 
   // In another order than before.
-  const add = async (name: string) => {
+  const add = async (name: string): Promise<void> => {
     await user.click(screen.getByLabelText('Add a repository'))
     await user.click(await screen.findByRole('option', { name: new RegExp(`^${name}`) }))
     await screen.findByRole('button', { name: `Remove ${name}` })
   }
   await add('acme/mobile-app')
   await add('acme/web-app')
-  expect(await services.planStore.load()).toEqual(before)
+  expect(await services.planStore.load()).toStrictEqual(before)
   expect((await projectCalled('Sign in with a passkey')).period).not.toBeNull()
 })
 
@@ -202,7 +205,7 @@ it('says what happens to the plans before it removes a repository', async () => 
   expect(dialog.getByRole('listitem').textContent).toBe(
     'Mobile teamOffline access on phones and Faster start of the app',
   )
-  dialog.getByText(/ will look less busy than they are\.$/)
+  dialog.getByText(/ will look less busy than they are\.$/u)
   dialog.getByText('1 issue there stays, because its project is in another repository.')
   await user.click(dialog.getByRole('button', { name: 'Cancel' }))
   expect((await services.tracker.load()).sources).toHaveLength(2)
@@ -210,7 +213,8 @@ it('says what happens to the plans before it removes a repository', async () => 
   await user.click(screen.getByRole('button', { name: 'Remove acme/web-app' }))
   // Neither the ones in the backlog, nor the delivered ones.
   const planned = (await allProjects()).filter(
-    (one) => one.project.sourceId === 'web-app' && one.period && one.project.finishedOn === null,
+    (one) =>
+      one.project.sourceId === 'web-app' && one.period !== null && one.project.finishedOn === null,
   )
   screen.getByText(
     `This hides 11 projects. ${planned.length} of them are on a plan and not finished:`,
@@ -223,22 +227,26 @@ it('takes the projects and issues of a repository that was removed from every sc
   // The search does not offer it anymore, such as after someone archived it.
   vi.spyOn(services.sources, 'find').mockResolvedValue([])
   await removeSource(user, 'acme/mobile-app')
-  await screen.findByText(/^Removed acme/)
+  await screen.findByText(/^Removed acme/u)
   await user.selectOptions(screen.getByLabelText('Team'), 'Mobile team')
   for (const page of ['Plan', 'By person', 'Board']) {
     await user.click(await screen.findByRole('link', { name: page }))
     // The plan is not empty, and its people are not free.
     await screen.findByText(
-      /^2 projects on the plan are hidden, because acme\/mobile-app was removed\./,
+      /^2 projects on the plan are hidden, because acme\/mobile-app was removed\./u,
     )
     expect(
-      screen.queryByText(/^No projects|^No project (now|from|is)|no project now|^Every project/),
+      screen.queryByText(/^No projects|^No project (now|from|is)|no project now|^Every project/u),
     ).toBeNull()
-    if (page === 'By person') screen.getAllByText('1 of their projects is hidden')
+    if (page === 'By person') {
+      screen.getAllByText('1 of their projects is hidden')
+    }
     expect(screen.queryByText(project.title)).toBeNull()
-    for (const { title } of issues) expect(screen.queryByText(title)).toBeNull()
+    for (const { title } of issues) {
+      expect(screen.queryByText(title)).toBeNull()
+    }
   }
-  window.location.hash = projectHref(project.id)
+  globalThis.location.hash = projectHref(project.id)
   await screen.findByRole('heading', { level: 1, name: 'This project is not here' })
 
   // Neither someone's board nor their team says that they have nothing to do.
@@ -249,10 +257,10 @@ it('takes the projects and issues of a repository that was removed from every sc
   await screen.findByRole('heading', { level: 1, name: 'Mobile team board' })
   await user.click(screen.getByLabelText('Person'))
   await user.click(screen.getByRole('checkbox', { name }))
-  expect(screen.queryByText(/They have no|has no /)).toBeNull()
+  expect(screen.queryByText(/They have no|has no /u)).toBeNull()
   await user.click(screen.getByRole('link', { name: 'Team' }))
   await user.click(await screen.findByRole('button', { name: `Remove ${name}` }))
-  await screen.findByText(/Their name is still on 1 hidden project/)
+  await screen.findByText(/Their name is still on 1 hidden project/u)
 
   // The page says which one to add again.
   await user.click(screen.getByRole('link', { name: 'Sources' }))
@@ -265,51 +273,53 @@ it('takes the projects and issues of a repository that was removed from every sc
       screen.getByRole('button', { name: 'Remove acme/mobile-app' }),
     )
   })
-  expect(screen.queryByRole('button', { name: /again$/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /again$/u })).toBeNull()
 })
 
 it('gives a project that was added while others were hidden a place after them', async () => {
   const user = await open('#sources', 'Sources')
   const hidden = await projectCalled('Faster start of the app')
   const mobile = (await services.tracker.load()).sources.find(({ id }) => id === 'mobile-app')
-  if (!mobile) throw new Error('No mobile-app')
+  if (!mobile) {
+    throw new Error('No mobile-app')
+  }
   await removeSource(user, 'acme/mobile-app')
-  await screen.findByText(/^Removed acme/)
+  await screen.findByText(/^Removed acme/u)
   await user.selectOptions(screen.getByLabelText('Team'), 'Mobile team')
   await user.click(screen.getByRole('link', { name: 'Plan' }))
   await user.click(await screen.findByRole('button', { name: 'Add project' }))
   const dialog = within(screen.getByRole('dialog'))
   // It can only go to the one that is left, which is not where the team has its projects.
   expect(dialog.getByLabelText('Repository')).toHaveProperty('value', 'web-app')
-  await user.type(dialog.getByLabelText(/weeks/i), '1')
+  await user.type(dialog.getByLabelText(/weeks/iu), '1')
   await user.type(dialog.getByLabelText('Name: what will customers get?'), 'Fewer emails{Enter}')
   await screen.findByText('Added “Fewer emails” to web-app.')
-  const inOrder = async () =>
+  const inOrder = async (): Promise<string[]> =>
     (await services.planStore.load()).plans
       .filter((one) => one.periodId === hidden.period?.id)
-      .toSorted((a, b) => a.rank - b.rank)
+      .toSorted((one, other) => one.rank - other.rank)
       .map(({ projectId }) => services.sources.sourceIdOf(projectId))
-  expect(await inOrder()).toEqual(['mobile-app', 'mobile-app', 'web-app'])
+  expect(await inOrder()).toStrictEqual(['mobile-app', 'mobile-app', 'web-app'])
   await user.click(screen.getByRole('button', { name: 'Suggest a schedule' }))
-  within(screen.getByRole('dialog')).getByText(/^2 projects on the plan are hidden,/)
+  within(screen.getByRole('dialog')).getByText(/^2 projects on the plan are hidden,/u)
   within(screen.getByRole('dialog')).getAllByText(
-    / may have room, but 1 of their projects is hidden\./,
+    / may have room, but 1 of their projects is hidden\./u,
   )
   await user.click(screen.getByRole('button', { name: 'Close' }))
   // Nobody knows whether they have room.
   await user.click(screen.getByRole('link', { name: 'Open project' }))
   await screen.findByRole('heading', { level: 1, name: 'Fewer emails' })
   expect(screen.getAllByText('1 of their projects is hidden')).toHaveLength(3)
-  screen.getByText(/^2 projects on the plan are hidden,/)
+  screen.getByText(/^2 projects on the plan are hidden,/u)
   // Also for someone who is on it.
-  await user.click(screen.getByRole('checkbox', { name: /^Sara Haddad/ }))
-  await screen.findByText(/^Sara Haddad is now on/)
+  await user.click(screen.getByRole('checkbox', { name: /^Sara Haddad/u }))
+  await screen.findByText(/^Sara Haddad is now on/u)
   expect(screen.getAllByText('1 of their projects is hidden')).toHaveLength(3)
-  expect(screen.queryByText(/^Could finish/)).toBeNull()
+  expect(screen.queryByText(/^Could finish/u)).toBeNull()
   // What nobody sees cannot make time for it.
   fireEvent.change(screen.getByLabelText('Ends'), { target: { value: addDays(TODAY, 2) } })
   fireEvent.blur(screen.getByLabelText('Ends'))
-  expect(await screen.findAllByText(/^No time for all of it by/)).toHaveLength(3)
+  expect(await screen.findAllByText(/^No time for all of it by/u)).toHaveLength(3)
   await services.sources.add(mobile)
   const added = await projectCalled('Fewer emails')
   expect(added.project.sourceId).toBe('web-app')
@@ -319,23 +329,24 @@ it('gives a project that was added while others were hidden a place after them',
 it('plans with people who have no hidden projects first', async () => {
   const user = await open('#sources', 'Sources')
   await removeSource(user, 'acme/web-app')
-  await screen.findByText(/^Removed acme/)
+  await screen.findByText(/^Removed acme/u)
   await user.click(screen.getByRole('link', { name: 'Plan' }))
   for (const name of ['Fewer emails', 'Shorter emails']) {
     await user.click(await screen.findByRole('button', { name: 'Add project' }))
     const dialog = within(screen.getByRole('dialog'))
-    await user.type(dialog.getByLabelText(/weeks/i), '1')
-    await user.type(dialog.getByLabelText('Name: what will customers get?'), `${name}{Enter}`)
+    await user.type(dialog.getByLabelText(/weeks/iu), '1')
+    await user.type(dialog.getByLabelText('Name: what will customers get?'), name)
+    await user.keyboard('{Enter}')
     await screen.findByText(`Added “${name}” to mobile-app.`)
   }
   await user.click(screen.getByRole('button', { name: 'Suggest a schedule' }))
-  within(screen.getByRole('dialog')).getAllByText(/^Leo Martin has room, and no hidden projects\./)
+  within(screen.getByRole('dialog')).getAllByText(/^Leo Martin has room, and no hidden projects\./u)
   await user.click(screen.getByRole('button', { name: 'Close' }))
 
   // A new first place is before the hidden projects too, and never the same as one of theirs.
   await user.click(screen.getByRole('link', { name: 'Open project' }))
   await user.selectOptions(await screen.findByLabelText('Priority'), '0')
-  await screen.findByText(/^“Shorter emails” is now number 1\./)
+  await screen.findByText(/^“Shorter emails” is now number 1\./u)
   const { plan } = await projectCalled('Shorter emails')
   const { plans } = await services.planStore.load()
   const ranks = plans.filter((one) => one.periodId === plan.periodId).map(({ rank }) => rank)
@@ -348,12 +359,12 @@ it('shows a repository that is lost, so that someone can remove it', async () =>
   screen.getByRole('link', { name: 'Sources, 1 cannot be read' })
   screen.getByText('Cannot be read. It is gone, or you have no access to it anymore.')
   screen.getByRole('button', { name: 'Remove acme/mobile-app' })
-  window.location.hash = '#plan'
+  globalThis.location.hash = '#plan'
   await screen.findByRole('heading', { level: 1, name: 'Cycle 7' })
-  expect(screen.queryByText(/are hidden/)).toBeNull()
+  expect(screen.queryByText(/are hidden/u)).toBeNull()
   await user.selectOptions(screen.getByLabelText('Team'), 'Mobile team')
   await screen.findByText(
-    /^2 projects on the plan are hidden, because acme\/mobile-app cannot be read\./,
+    /^2 projects on the plan are hidden, because acme\/mobile-app cannot be read\./u,
   )
 })
 
@@ -400,13 +411,13 @@ it('removes only one with a double-click', async () => {
 
 it('creates a project where someone wants it, and keeps the choice for the next one', async () => {
   const user = await open('#plan', 'Cycle 7')
-  const add = async (name: string) => {
+  const fillIn = async (name: string): Promise<HTMLElement> => {
     await user.click(screen.getByRole('button', { name: 'Add project' }))
-    const dialog = within(screen.getByRole('dialog'))
-    await user.type(dialog.getByLabelText('Name: what will customers get?'), name)
+    const dialog = screen.getByRole('dialog')
+    await user.type(within(dialog).getByLabelText('Name: what will customers get?'), name)
     return dialog
   }
-  const first = await add('Fewer emails')
+  const first = within(await fillIn('Fewer emails'))
   await user.selectOptions(first.getByLabelText('Repository'), 'mobile-app')
   await user.click(first.getByRole('button', { name: 'Add project' }))
   await waitFor(async () => {
@@ -415,7 +426,7 @@ it('creates a project where someone wants it, and keeps the choice for the next 
   await waitFor(() => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
-  const second = await add('Shorter emails')
+  const second = within(await fillIn('Shorter emails'))
   expect(second.getByLabelText('Repository')).toHaveProperty('value', 'mobile-app')
 })
 
@@ -434,8 +445,9 @@ it('creates an issue next to its project, unless someone chooses another place',
   const user = await open(projectHref(project.id), project.title)
   await user.click(screen.getByRole('button', { name: 'Add issue' }))
   await user.click(screen.getByLabelText('Add another'))
-  const add = async (title: string) => {
-    await user.type(screen.getByLabelText('Title'), `${title}{Enter}`)
+  const add = async (title: string): Promise<void> => {
+    await user.type(screen.getByLabelText('Title'), title)
+    await user.keyboard('{Enter}')
     await waitFor(() => {
       expect(screen.getByLabelText('Title')).toHaveProperty('value', '')
     })
@@ -443,7 +455,7 @@ it('creates an issue next to its project, unless someone chooses another place',
   await add('Here')
   await user.selectOptions(screen.getByLabelText('Repository'), 'mobile-app')
   await add('There')
-  expect(createIssue.mock.calls.map(([, { title, sourceId }]) => [title, sourceId])).toEqual([
+  expect(createIssue.mock.calls.map(([, { title, sourceId }]) => [title, sourceId])).toStrictEqual([
     ['Here', 'web-app'],
     ['There', 'mobile-app'],
   ])
@@ -458,7 +470,7 @@ it('asks for no repository when there is only one', async () => {
     within(screen.getByRole('dialog')).getByLabelText('Name: what will customers get?'),
     'Fewer emails{Enter}',
   )
-  await screen.findByText(/^Added “Fewer emails” as number \d+\.$/)
+  await screen.findByText(/^Added “Fewer emails” as number \d+\.$/u)
 })
 
 it('says why someone cannot get an issue, with the way to solve it', async () => {
@@ -466,8 +478,9 @@ it('says why someone cannot get an issue, with the way to solve it', async () =>
   const { issues } = await projectCalled('Security audit export')
   const user = await open(issueHref(issues[0]?.id ?? ''), issues[0]?.title ?? '')
   const text = 'Tom Reed has no access to acme/web-app, so they cannot get work there.'
-  services.tracker.updateIssue = () =>
-    Promise.reject(new Refusal(text, { text: 'Give them access', href: ACCESS }))
+  services.tracker.updateIssue = async () => {
+    throw new Refusal(text, { text: 'Give them access', href: ACCESS })
+  }
   await user.selectOptions(screen.getByLabelText('Assignee'), 'Ana Souza')
   await screen.findByText(text)
   expect(screen.getByRole('link', { name: 'Give them access' }).getAttribute('href')).toBe(ACCESS)

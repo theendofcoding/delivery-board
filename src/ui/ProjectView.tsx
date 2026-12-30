@@ -1,22 +1,23 @@
-import { useRef, type ReactNode } from 'react'
+import { type ReactElement, type ReactNode, useRef } from 'react'
+import { daysWaiting, inLane } from '../core/board.ts'
+import { daysOff, everyoneOff, plannedEnd, workdaysBetween, workdaysIn } from '../core/calendar.ts'
 import {
   addDays,
+  type Day,
   daysOf,
   earliest,
   formatDay,
   isWorkday,
   latest,
-  type Day,
-  type Span,
   nextWorkday,
+  type Span,
 } from '../core/day.ts'
-import { daysWaiting, inLane } from '../core/board.ts'
 import {
-  type Period,
   currentStatus,
-  STATUS_LABELS,
+  type Period,
   type PlannedProject,
   type Status,
+  STATUS_LABELS,
   type Suggested,
   type Team,
 } from '../core/model.ts'
@@ -25,25 +26,17 @@ import {
   cameFrom,
   earlierEnd,
   endMemory,
-  projectState,
   moveDates,
+  projectState,
 } from '../core/planning.ts'
-import { datesFor, leftToOthers, setByPerson, withChoice } from '../core/schedule.ts'
-import {
-  changePriority,
-  endNeeded,
-  lacksDuration,
-  moveToPeriod,
-  sideEffects,
-} from './planChanges.ts'
 import {
   areAllDone,
+  type Forecast,
   FORECAST_NEEDS,
   progressHistory,
   progressOn,
-  type Forecast,
-  type Progress,
 } from '../core/progress.ts'
+import { datesFor, leftToOthers, setByPerson, withChoice } from '../core/schedule.ts'
 import { healthOf, signalsFor } from '../core/signals.ts'
 import {
   addedLately,
@@ -51,71 +44,77 @@ import {
   endToFill,
   endToOffer,
   expectedFinish,
+  findOverload,
   finishAsPlanned,
   finishOf,
-  findOverload,
   fullDuring,
   idleDays,
 } from '../core/staffing.ts'
-import type { ProjectFields, PlanFields } from '../ports.ts'
 import { isInOneOf, supportOf, timeOffOf } from '../core/team.ts'
-import { daysOff, everyoneOff, plannedEnd, workdaysBetween, workdaysIn } from '../core/calendar.ts'
 import { endOf, heldUpBy, isWaitingFor, lastToEnd, waitProblem } from '../core/waiting.ts'
+import type { PlanFields, ProjectFields } from '../ports.ts'
+import { lateProjects } from './ByPerson.tsx'
+import { ALL_DONE, deliveredText, pausedText, quietText } from './ByPriority.tsx'
 import { Choices } from './Choices.tsx'
-import { ProgressChart } from './ProgressChart.tsx'
+import { NewIssueDialog } from './IssueDialog.tsx'
+import { cardId } from './Lanes.tsx'
 import {
-  HiddenProjects,
-  hiddenFor,
-  hiddenIn,
-  hiddenText,
-  waitingText,
-  BackToSuggestion,
-  endDayText,
-  finishText,
-  waitText,
-  sentence,
   Arrow,
+  BackToSuggestion,
   Checkbox,
   DATE_LIMITS,
+  DURATION_HINT,
+  endDayText,
   Field,
+  finishText,
+  hiddenFor,
+  hiddenIn,
+  HiddenProjects,
+  hiddenText,
   Key,
   listOf,
+  NobodyYet,
   NOT_BLANK,
+  overloadText,
+  OWNER_HINT,
+  pauseText,
   periodLabel,
   PersonSelect,
-  NobodyYet,
   plural,
   progressText,
   readForm,
-  DURATION_HINT,
-  OWNER_HINT,
   SavedInput,
+  sentence,
   Setting,
   Signals,
-  overloadText,
-  pauseText,
   spanText,
   teamFirst,
+  waitingText,
+  waitText,
 } from './parts.tsx'
-import { cardId } from './Lanes.tsx'
-import { NewIssueDialog } from './IssueDialog.tsx'
-import { Removal } from './Removal.tsx'
-import { Texts } from './Texts.tsx'
-import { lateProjects } from './ByPerson.tsx'
-import { ALL_DONE, deliveredText, pausedText, quietText } from './ByPriority.tsx'
 import {
-  goTo,
-  projectHref,
+  changePriority,
+  endNeeded,
+  isDurationMissing,
+  moveToPeriod,
+  sideEffects,
+} from './planChanges.ts'
+import { ProgressChart } from './ProgressChart.tsx'
+import { Removal } from './Removal.tsx'
+import {
   goOnFromSuggestion,
-  planHref,
+  goTo,
   issueHref,
   issuesHref,
+  planHref,
+  projectHref,
   useHash,
   useIsFromSuggestion,
 } from './route.ts'
+import { Texts } from './Texts.tsx'
 import { useDialog } from './useDialog.ts'
 import type { Selection } from './useSelection.ts'
-import type { Notice, Workspace } from './useWorkspace.ts'
+import type { Notice, Outcome, Workspace } from './useWorkspace.ts'
 
 const WEEKS_LIMITS = { min: '0.5', max: '100', step: '0.5' }
 
@@ -124,12 +123,11 @@ const forecastText = (
   /** At the planned pace, for as long as it has no pace of its own. */
   asPlanned: Day | null,
   { project, plan, period }: PlannedProject,
-  { total }: Progress,
-  today: Day,
+  { total, today }: { total: number; today: Day },
 ): { title: string; detail: string; next?: string } => {
   const next = `After ${FORECAST_NEEDS.days} days and ${FORECAST_NEEDS.finishedIssues} finished issues, its real pace counts.`
   switch (forecast.kind) {
-    case 'too-early':
+    case 'too-early': {
       if (asPlanned !== null) {
         return {
           title: `Around ${formatDay(asPlanned, today)}`,
@@ -150,12 +148,13 @@ const forecastText = (
         // It needs that many finished issues, and one that is not.
         ...(total > FORECAST_NEEDS.finishedIssues && { next }),
       }
-    case 'no-pace':
+    }
+    case 'no-pace': {
       return { title: 'No finish in sight', detail: 'Nothing was finished since the start.' }
+    }
     case 'range': {
-      const { latest } = forecast
       const title = sentence(finishText(forecast, today))
-      if (latest === null) {
+      if (forecast.latest === null) {
         return {
           title,
           detail: 'At the pace since the start. Nothing was finished in the last 14 days.',
@@ -182,7 +181,9 @@ const timeText = (
     const isEnough = dates?.missingDays === 0
     return `${isEnough ? 'Has' : 'No'} time for all of it by ${formatDay(dueOn, today)}`
   }
-  if (dates === null) return `No time for it in ${period.name}`
+  if (dates === null) {
+    return `No time for it in ${period.name}`
+  }
   const end = `Could finish ${formatDay(dates.dueOn, today)}`
   return dates.dueOn > period.endOn ? `${end}, after ${period.name} ends` : end
 }
@@ -198,10 +199,12 @@ const roomFor = (
 ): { text: string; isUrgent: boolean }[] => {
   const { project, plan, period } = planned
   const { periods, today } = workspace
-  if (period === null || project.finishedOn !== null) return []
+  if (period === null || project.finishedOn !== null) {
+    return []
+  }
   const from = latest(today, project.startOn ?? period.startOn)
   const to = latest(from, busyUntil(planned, workspace) ?? period.endOn)
-  const during = (spans: readonly Span[], what: string) =>
+  const during = (spans: readonly Span[], what: string): { text: string; isUrgent: boolean }[] =>
     spans
       .filter((span) => span.to >= from && span.from <= to)
       .map((span) => ({ text: `${what} ${spanText(span, today)}`, isUrgent: false }))
@@ -218,7 +221,7 @@ const roomFor = (
   )
   // What is left of today does not count.
   const left = { from: latest(from, addDays(today, 1)), to }
-  const isOff = (day: Day) => isInOneOf(timeOffOf(personId, periods), day)
+  const isOff = (day: Day): boolean => isInOneOf(timeOffOf(personId, periods), day)
   const isGone = workdaysBetween(left, () => false) > 0 && workdaysBetween(left, isOff) === 0
   const hidden = hiddenFor(personId, workspace)
   // What nobody sees can only add to it.
@@ -260,7 +263,13 @@ const roomFor = (
   ]
 }
 
-const People = ({ planned, workspace }: { planned: PlannedProject; workspace: Workspace }) => {
+const People = ({
+  planned,
+  workspace,
+}: {
+  planned: PlannedProject
+  workspace: Workspace
+}): ReactElement => {
   const { project, plan, period } = planned
   const { nameOf, planStore, run } = workspace
   if (!period) {
@@ -302,11 +311,14 @@ const People = ({ planned, workspace }: { planned: PlannedProject; workspace: Wo
             }
             checked={plan.personIds.includes(personId)}
             onChange={(isOn) => {
-              const others = plan.personIds.filter((id) => id !== personId)
-              const next = { ...planned, plan: { ...plan, personIds: [...others, personId] } }
-              void run(() => planStore.setWorksOn(project.id, personId, isOn), {
-                text: `${nameOf(personId)} is ${isOn ? 'now' : 'no longer'} on “${project.title}”.${isOn ? sideEffects(next, workspace) : ''}`,
-                undo: () => run(() => planStore.setWorksOn(project.id, personId, !isOn)),
+              const personIds = [...plan.personIds.filter((id) => id !== personId), personId]
+              const next = { ...planned, plan: { ...plan, personIds } }
+              void run(async () => planStore.setWorksOn(project.id, personId, isOn), {
+                notice: {
+                  text: `${nameOf(personId)} is ${isOn ? 'now' : 'no longer'} on “${project.title}”.${isOn ? sideEffects(next, workspace) : ''}`,
+                  undo: async () =>
+                    run(async () => planStore.setWorksOn(project.id, personId, !isOn)),
+                },
               })
             }}
           />
@@ -325,19 +337,31 @@ const People = ({ planned, workspace }: { planned: PlannedProject; workspace: Wo
 /** When a project that another one waits for is over, or that nobody knows. */
 const endText = (planned: PlannedProject, workspace: Workspace): string => {
   const { today } = workspace
-  if (planned.project.finishedOn !== null) return 'Delivered'
+  if (planned.project.finishedOn !== null) {
+    return 'Delivered'
+  }
   const { end, isAtBest } = endOf(planned, workspace)
-  if (end === null) return 'No end date yet'
-  if (end < today) return `Overdue since ${formatDay(end, today)}`
+  if (end === null) {
+    return 'No end date yet'
+  }
+  if (end < today) {
+    return `Overdue since ${formatDay(end, today)}`
+  }
   return `Ends ${endDayText(end, isAtBest, today)}`
 }
 
 /** The projects that should end before this one starts, and the ones that wait for this one. */
-const WaitsFor = ({ planned, workspace }: { planned: PlannedProject; workspace: Workspace }) => {
+const WaitsFor = ({
+  planned,
+  workspace,
+}: {
+  planned: PlannedProject
+  workspace: Workspace
+}): ReactElement => {
   const { project, period } = planned
   const { projects, tracker, run } = workspace
-  const isChosen = (one: PlannedProject) => project.waitsForIds.includes(one.project.id)
-  const chosen = projects.filter(isChosen)
+  const isChosen = (one: PlannedProject): boolean => project.waitsForIds.includes(one.project.id)
+  const chosen = projects.filter((one) => isChosen(one))
   const holdsUp = heldUpBy(planned, projects)
   const others = byPriority(projects).filter(
     (one) =>
@@ -346,20 +370,29 @@ const WaitsFor = ({ planned, workspace }: { planned: PlannedProject; workspace: 
         one.project.id !== project.id &&
         !isWaitingFor(one, planned, projects)),
   )
-  const isNear = (one: PlannedProject) => one.period !== null && one.period.id === period?.id
-  const offered = [...others.filter(isNear), ...others.filter((one) => !isNear(one))]
-  const save = (ids: readonly string[]) => {
+  const isNear = (one: PlannedProject): boolean =>
+    one.period !== null && one.period.id === period?.id
+  const offered = [...others.filter((one) => isNear(one)), ...others.filter((one) => !isNear(one))]
+  const save = (ids: readonly string[]): void => {
     const { waitsForIds: before, title } = project
     // The ones that are not here stay.
     const hidden = before.filter((id) => projects.every((one) => one.project.id !== id))
     const after = [...hidden, ...ids]
-    const change = async (from: readonly string[], to: readonly string[]) => {
-      for (const id of from) if (!to.includes(id)) await tracker.setWaitsFor(project.id, id, false)
-      for (const id of to) if (!from.includes(id)) await tracker.setWaitsFor(project.id, id, true)
+    const change = async (from: readonly string[], to: readonly string[]): Promise<void> => {
+      for (const id of from) {
+        if (!to.includes(id)) {
+          await tracker.setWaitsFor(project.id, id, false)
+        }
+      }
+      for (const id of to) {
+        if (!from.includes(id)) {
+          await tracker.setWaitsFor(project.id, id, true)
+        }
+      }
     }
-    const isIn = (list: readonly string[]) => (one: PlannedProject) => list.includes(one.project.id)
-    const added = projects.filter((one) => isIn(after)(one) && !isChosen(one))
-    const gone = chosen.filter((one) => !isIn(after)(one))
+    const isChosenNow = (one: PlannedProject): boolean => after.includes(one.project.id)
+    const added = projects.filter((one) => isChosenNow(one) && !isChosen(one))
+    const gone = chosen.filter((one) => !isChosenNow(one))
     const named = listOf([...added, ...gone].map((one) => `“${one.project.title}”`))
     const wait = waitProblem({ ...planned, project: { ...project, waitsForIds: after } }, workspace)
     const problem =
@@ -368,15 +401,16 @@ const WaitsFor = ({ planned, workspace }: { planned: PlannedProject; workspace: 
           ? ', which has no end date.'
           : `. It ${waitText(wait, workspace.today, 'that')}.`
         : '.'
-    void run(
-      () => change(before, after),
-      {
+    void run(async () => change(before, after), {
+      notice: {
         text: `“${title}” ${added.length > 0 ? 'now' : 'no longer'} waits for ${named}${problem}`,
-        undo: () =>
-          run(() => change(after, before), undefined, { id: project.id, waitsForIds: [...before] }),
+        undo: async () =>
+          run(async () => change(after, before), {
+            expected: { id: project.id, waitsForIds: [...before] },
+          }),
       },
-      { id: project.id, waitsForIds: after },
-    )
+      expected: { id: project.id, waitsForIds: after },
+    })
   }
   return (
     <>
@@ -424,7 +458,7 @@ const WaitsFor = ({ planned, workspace }: { planned: PlannedProject; workspace: 
 }
 
 /** What an end date needs first, right where it is missing. */
-const AskDuration = ({ onSave }: { onSave: (weeks: number) => void }) => (
+const AskDuration = ({ onSave }: { onSave: (weeks: number) => void }): ReactElement => (
   <form
     className="ask"
     onSubmit={(event) => {
@@ -457,7 +491,7 @@ const Timing = ({
   planned: PlannedProject
   forecast: Forecast | null
   workspace: Workspace
-  onSavePlan: (fields: Partial<PlanFields>, notice?: Notice) => Promise<boolean>
+  onSavePlan: (fields: Partial<PlanFields>, notice?: Notice) => Promise<Outcome>
   onSaveDuration: (weeks: number | null) => void
   onSaveStart: (day: Day | null) => void
   onSaveEnd: (day: Day | null) => void
@@ -465,14 +499,15 @@ const Timing = ({
   onSaveDelivered: (finishedOn: Day) => void
   /** Its place in the plan. */
   children: ReactNode
-}) => {
+}): ReactElement => {
   const { project, plan, period } = planned
   const { today } = workspace
   const sectionRef = useRef<HTMLElement>(null)
   const isFromSuggestion = useIsFromSuggestion()
   const end = endToOffer(planned, workspace)
   // Who comes here to give it a better end should not have to look for the date.
-  const isLater = (day: Day | null) => project.dueOn === null || day === null || day > project.dueOn
+  const isLater = (day: Day | null): boolean =>
+    project.dueOn === null || day === null || day > project.dueOn
   const expected =
     forecast?.kind === 'range' && isLater(forecast.latest) && !areAllDone(planned.issues)
       ? `At its pace, the project finishes ${finishText(forecast, today)}.`
@@ -484,7 +519,7 @@ const Timing = ({
       ? nextWorkday(atItsPace)
       : null
   const pausedDays =
-    end === null || project.startOn === null || plan.durationWeeks === null || period === null
+    end === null || period === null || project.startOn === null || plan.durationWeeks === null
       ? 0
       : workdaysBetween({ from: project.startOn, to: end }, () => false) -
         workdaysIn(plan.durationWeeks, period.team.bufferShare)
@@ -577,14 +612,15 @@ const Timing = ({
         onChange={(isFirm) => {
           // A date that someone typed right before this click is only saved after it.
           const field = sectionRef.current?.querySelector<HTMLInputElement>('[name="end"]')
-          const promised = field?.value && field.checkValidity() ? field.value : project.dueOn
+          const promised =
+            field && field.value !== '' && field.checkValidity() ? field.value : project.dueOn
           void onSavePlan(
             { firmOn: isFirm ? promised : null },
             {
               text: isFirm
                 ? `The end of “${project.title}” is firm now, ${formatDay(promised ?? '', today)}.`
                 : `The end of “${project.title}” is no longer firm.`,
-              undo: () => onSavePlan({ firmOn: plan.firmOn }),
+              undo: async () => onSavePlan({ firmOn: plan.firmOn }),
             },
           )
         }}
@@ -611,7 +647,7 @@ const Issues = ({
   planned: PlannedProject
   team: Team
   workspace: Workspace
-}) => {
+}): ReactElement => {
   const { issues } = planned
   const { nameOf, today } = workspace
   const [dialog, setDialog] = useDialog<'issue'>(useHash())
@@ -676,7 +712,7 @@ export const ProjectView = ({
   workspace: Workspace
   selection: Selection
   planned: PlannedProject
-}) => {
+}): ReactElement => {
   const { project, plan, issues } = planned
   const { projects, periods, teams, people, nameOf, today, tracker, planStore, run } = workspace
   const settingsRef = useRef<HTMLElement>(null)
@@ -689,7 +725,8 @@ export const ProjectView = ({
       ? expectedFinish(project.startOn, planned, workspace)
       : null
   const asPlanned = forecast?.kind === 'too-early' ? finishAsPlanned(planned, workspace) : null
-  const expected = forecast && forecastText(forecast, asPlanned, planned, progress, today)
+  const expected =
+    forecast && forecastText(forecast, asPlanned, planned, { total: progress.total, today })
   const shown = finishOf(planned, workspace)
   const added = addedLately(planned, workspace)
   const lastDay = shown?.latest ?? shown?.earliest ?? today
@@ -710,11 +747,13 @@ export const ProjectView = ({
   )
   /** What the pace does not know. */
   const ignored =
-    away.length > 0 && away.join() === leaving.join()
-      ? [`the time off and the support turns of ${listOf(away.map(nameOf))}`]
+    away.length > 0 && away.join(',') === leaving.join(',')
+      ? [`the time off and the support turns of ${listOf(away.map((id) => nameOf(id)))}`]
       : [
-          ...(away.length > 0 ? [`the time off of ${listOf(away.map(nameOf))}`] : []),
-          ...(leaving.length > 0 ? [`the support turns of ${listOf(leaving.map(nameOf))}`] : []),
+          ...(away.length > 0 ? [`the time off of ${listOf(away.map((id) => nameOf(id)))}`] : []),
+          ...(leaving.length > 0
+            ? [`the support turns of ${listOf(leaving.map((id) => nameOf(id)))}`]
+            : []),
         ]
   const paused = pausedText(planned, workspace)
   const left = progress.total - progress.done
@@ -722,9 +761,9 @@ export const ProjectView = ({
   const health = healthOf(planned, workspace)
   const delivered = deliveredText(planned, today)
   const endBefore = earlierEnd(planned)
-  const from = cameFrom(planned, periods)
+  const earlierPeriod = cameFrom(planned, periods)
   const quiet = signals.length === 0 ? quietText(planned, workspace) : undefined
-  const allDone = areAllDone(issues)
+  const areIssuesDone = areAllDone(issues)
   // One that was just delivered keeps its place, so that a review can go on with the next one.
   const inOrder = byPriority(projects).filter(
     (one) =>
@@ -733,122 +772,134 @@ export const ProjectView = ({
       (one.project.finishedOn === null || one.project.id === project.id),
   )
   const place = inOrder.findIndex((one) => one.project.id === project.id)
-  const [previous, next] = [inOrder[place - 1]?.project, inOrder[place + 1]?.project]
+  const [previousProject, nextProject] = [inOrder[place - 1]?.project, inOrder[place + 1]?.project]
 
-  const saveProject = (fields: Partial<ProjectFields>, notice?: Notice) =>
-    void run(() => tracker.updateProject(project.id, fields), notice)
-  const movedText = (what: string, from: Day | null, to: Day | null) => {
+  const saveProject = (fields: Partial<ProjectFields>, notice?: Notice): void => {
+    void run(async () => tracker.updateProject(project.id, fields), { notice })
+  }
+  const movedText = (what: string, from: Day | null, to: Day | null): string => {
     const was = from === null ? '' : ` It was ${formatDay(from, today)}.`
     return `The ${what} of “${project.title}” is ${to === null ? 'empty' : formatDay(to, today)} now.${was}`
   }
-  const saveDates = (change: Parameters<typeof moveDates>[1]) => {
+  const saveDates = (change: Parameters<typeof moveDates>[1]): void => {
     const { startOn, dueOn } = project
     const next = moveDates(project, change)
     const before = 'startOn' in change ? { startOn } : { dueOn }
     const isOtherEmptied = next.startOn !== startOn && next.dueOn !== dueOn
     const isFirmLost = plan.firmOn !== null && next.dueOn === null
-    const save = async (dates: Partial<ProjectFields>) => {
+    const save = async (dates: Partial<ProjectFields>): Promise<void> => {
       await tracker.updateProject(project.id, dates)
-      if (dates.dueOn === undefined) return
+      if (dates.dueOn === undefined) {
+        return
+      }
       const ends = { from: next.dueOn, to: dates.dueOn }
       const memory = endMemory(planned, ends, today)
-      if (Object.keys(memory).length > 0) await planStore.updatePlan(project.id, memory)
+      if (Object.keys(memory).length > 0) {
+        await planStore.updatePlan(project.id, memory)
+      }
     }
     const needs =
       'startOn' in change
         ? endNeeded({ ...planned, project: { ...project, ...next } }, workspace)
         : null
+    const effects = sideEffects(withChoice(planned, { ...plan, ...next }), workspace)
     void run(
       // Only what moved, so that the other date keeps a change someone else made meanwhile.
-      () => save(isOtherEmptied ? next : change),
+      async () => save(isOtherEmptied ? next : change),
       {
-        text: [
-          'startOn' in change
-            ? movedText('start', startOn, next.startOn)
-            : movedText(plan.firmOn === null ? 'end' : 'firm end', dueOn, next.dueOn),
-          ...(isOtherEmptied
-            ? [
-                'startOn' in change
-                  ? `The end was before that, so it is empty now${isFirmLost ? ', and no longer firm' : ''}.`
-                  : 'The start was after that, so it is empty now.',
-              ]
-            : []),
-          ...(needs ? [needs.text] : []),
-        ]
-          .join(' ')
-          .concat(sideEffects(withChoice(planned, { ...plan, ...next }), workspace)),
-        ...(needs && { link: needs.link }),
-        undo: () => run(() => save(isOtherEmptied ? { startOn, dueOn } : before)),
+        notice: {
+          text: [
+            'startOn' in change
+              ? movedText('start', startOn, next.startOn)
+              : movedText(plan.firmOn === null ? 'end' : 'firm end', dueOn, next.dueOn),
+            ...(isOtherEmptied
+              ? [
+                  'startOn' in change
+                    ? `The end was before that, so it is empty now${isFirmLost ? ', and no longer firm' : ''}.`
+                    : 'The start was after that, so it is empty now.',
+                ]
+              : []),
+            ...(needs ? [needs.text] : []),
+          ]
+            .join(' ')
+            .concat(effects),
+          ...(needs && { link: needs.link }),
+          undo: async () => run(async () => save(isOtherEmptied ? { startOn, dueOn } : before)),
+        },
       },
     )
   }
   /** Takes the end that follows from the duration, and the start or the duration that led to it. */
   const takeEnd = (
     dueOn: Day,
-    start: { startOn?: Day } = {},
-    duration: { durationWeeks?: number } = {},
-  ) => {
+    { startOn, durationWeeks }: { startOn?: Day; durationWeeks?: number } = {},
+  ): void => {
     const { suggested } = plan
+    const start = startOn === undefined ? {} : { startOn }
+    const duration = durationWeeks === undefined ? {} : { durationWeeks }
     const before = {
       dueOn: project.dueOn,
-      ...(start.startOn !== undefined && { startOn: project.startOn }),
+      ...(startOn !== undefined && { startOn: project.startOn }),
     }
-    const weeksBefore = duration.durationWeeks !== undefined && {
-      durationWeeks: plan.durationWeeks,
-    }
+    const durationBefore = durationWeeks === undefined ? {} : { durationWeeks: plan.durationWeeks }
     const save = async (
       dates: typeof before,
       chosen: Suggested | null,
-      weeks: Partial<PlanFields> | false,
-    ) => {
+      weeks: Partial<PlanFields>,
+    ): Promise<void> => {
       const memory = endMemory(planned, { from: dueOn, to: dates.dueOn }, today)
       await planStore.updatePlan(project.id, { ...weeks, suggested: chosen, ...memory })
       await tracker.updateProject(project.id, dates)
     }
     const starts =
-      start.startOn === undefined
+      startOn === undefined
         ? ''
-        : `starts ${start.startOn === today ? 'today' : `on ${formatDay(start.startOn, today)}`}, and `
+        : `starts ${startOn === today ? 'today' : `on ${formatDay(startOn, today)}`}, and `
     const takes =
-      duration.durationWeeks === undefined
+      durationWeeks === undefined
         ? ''
-        : `takes ${plural(duration.durationWeeks, 'week')} plus the buffer, and `
+        : `takes ${plural(durationWeeks, 'week')} plus the buffer, and `
     const was = [
-      ...(start.startOn === undefined || project.startOn === null
+      ...(startOn === undefined || project.startOn === null
         ? []
         : [` The start was ${formatDay(project.startOn, today)}.`]),
       ...(project.dueOn === null ? [] : [` The end was ${formatDay(project.dueOn, today)}.`]),
     ].join('')
     const next = { ...planned, plan: { ...plan, ...duration } }
     void run(
-      () =>
+      async () =>
         save({ ...start, dueOn }, { startOn: null, personId: null, ...suggested, dueOn }, duration),
       {
-        text: `“${project.title}” ${starts}${takes}ends on ${formatDay(dueOn, today)}.${was}${sideEffects(withChoice(next, { ...project, ...plan, ...start, dueOn }), workspace)}`,
-        undo: () => run(() => save(before, suggested, weeksBefore)),
+        notice: {
+          text: `“${project.title}” ${starts}${takes}ends on ${formatDay(dueOn, today)}.${was}${sideEffects(withChoice(next, { ...project, ...plan, ...start, dueOn }), workspace)}`,
+          undo: async () => run(async () => save(before, suggested, durationBefore)),
+        },
       },
     )
   }
-  const savePlan = (fields: Partial<PlanFields>, notice?: Notice) =>
-    run(() => planStore.updatePlan(project.id, fields), notice)
+  const savePlan = async (fields: Partial<PlanFields>, notice?: Notice): Promise<Outcome> =>
+    run(async () => planStore.updatePlan(project.id, fields), { notice })
   // An empty end follows from the start and the duration. One that is there never moves on its own.
-  const saveStart = (startOn: Day | null) => {
+  const saveStart = (startOn: Day | null): void => {
     // This empties an end that is before it. A firm one was a promise, so only a person replaces that.
     const dates = moveDates(project, { startOn })
     const isFirmLost = plan.firmOn !== null && dates.dueOn === null
     const end = endToFill({ ...planned, project: { ...project, ...dates } }, workspace)
-    if (startOn === null || end === null || isFirmLost) saveDates({ startOn })
-    else takeEnd(end, { startOn })
+    if (startOn === null || end === null || isFirmLost) {
+      saveDates({ startOn })
+    } else {
+      takeEnd(end, { startOn })
+    }
   }
-  const saveDuration = (durationWeeks: number | null) => {
+  const saveDuration = (durationWeeks: number | null): void => {
     const next = { ...planned, plan: { ...plan, durationWeeks } }
     const end = endToFill(next, workspace)
     if (durationWeeks !== null && end !== null) {
-      takeEnd(end, {}, { durationWeeks })
+      takeEnd(end, { durationWeeks })
       return
     }
     const isStillOpen = project.dueOn === null && project.finishedOn === null
-    if (durationWeeks === null || planned.period === null || !isStillOpen) {
+    if (durationWeeks === null || !isStillOpen || planned.period === null) {
       void savePlan({ durationWeeks })
       return
     }
@@ -862,11 +913,11 @@ export const ProjectView = ({
       {
         text: `“${project.title}” takes ${plural(durationWeeks, 'week')} plus the buffer. ${needs.text}`,
         link: needs.link,
-        undo: () => savePlan({ durationWeeks: plan.durationWeeks }),
+        undo: async () => savePlan({ durationWeeks: plan.durationWeeks }),
       },
     )
   }
-  const isDurationAsked = planned.period !== null && lacksDuration(planned)
+  const isDurationAsked = planned.period !== null && isDurationMissing(planned)
 
   return (
     <main className="page">
@@ -885,8 +936,8 @@ export const ProjectView = ({
                 <Arrow
                   direction="Previous"
                   what="project"
-                  href={previous && projectHref(previous.id)}
-                  name={previous?.title}
+                  href={previousProject && projectHref(previousProject.id)}
+                  name={previousProject?.title}
                   onGo={goOnFromSuggestion}
                 />
                 <span>
@@ -895,8 +946,8 @@ export const ProjectView = ({
                 <Arrow
                   direction="Next"
                   what="project"
-                  href={next && projectHref(next.id)}
-                  name={next?.title}
+                  href={nextProject && projectHref(nextProject.id)}
+                  name={nextProject?.title}
                   onGo={goOnFromSuggestion}
                 />
               </>
@@ -906,7 +957,7 @@ export const ProjectView = ({
           <p>
             <Key of={project} workspace={workspace} /> ·{' '}
             {project.ownerId === null ? 'No owner' : `Owned by ${nameOf(project.ownerId)}`}
-            {from && ` · From ${from.name}`}
+            {earlierPeriod && ` · From ${earlierPeriod.name}`}
           </p>
         </div>
         <div className="actions">
@@ -922,7 +973,8 @@ export const ProjectView = ({
                   { finishedOn: null },
                   {
                     text: `Reopened “${project.title}”.`,
-                    undo: () => run(() => tracker.updateProject(project.id, { finishedOn })),
+                    undo: async () =>
+                      run(async () => tracker.updateProject(project.id, { finishedOn })),
                   },
                 )
               }}
@@ -935,7 +987,7 @@ export const ProjectView = ({
                 <button
                   type="button"
                   className={
-                    allDone || (planned.period?.startOn ?? '') > today ? undefined : 'primary'
+                    areIssuesDone || (planned.period?.startOn ?? '') > today ? undefined : 'primary'
                   }
                   onClick={() => {
                     saveStart(today)
@@ -946,15 +998,15 @@ export const ProjectView = ({
               )}
               <button
                 type="button"
-                className={allDone ? 'primary' : undefined}
+                className={areIssuesDone ? 'primary' : undefined}
                 onClick={() => {
                   const { startOn, finishedOn } = project
                   saveProject(
                     { finishedOn: today, ...(state === 'not-started' && { startOn: today }) },
                     {
                       text: `Marked “${project.title}” as delivered.${left === 0 ? '' : ` ${plural(left, 'issue')} ${left === 1 ? 'is' : 'are'} still open.`}`,
-                      undo: () =>
-                        run(() =>
+                      undo: async () =>
+                        run(async () =>
                           tracker.updateProject(project.id, {
                             finishedOn,
                             ...(state === 'not-started' && { startOn }),
@@ -988,7 +1040,7 @@ export const ProjectView = ({
               <div>
                 <dt>Progress</dt>
                 <dd>{progressText(progress)}</dd>
-                {allDone && state !== 'finished' && <small>{ALL_DONE}</small>}
+                {areIssuesDone && state !== 'finished' && <small>{ALL_DONE}</small>}
               </div>
               {state === 'not-started' && project.startOn !== null && (
                 <div>
@@ -1016,7 +1068,7 @@ export const ProjectView = ({
                   {delivered !== null && <small>{delivered}</small>}
                 </div>
               )}
-              {expected && !allDone && (
+              {expected && !areIssuesDone && (
                 <div>
                   <dt>Expected finish</dt>
                   <dd>{expected.title}</dd>
@@ -1038,7 +1090,7 @@ export const ProjectView = ({
                 </div>
               )}
             </dl>
-            {quiet === undefined || health === 'early' || allDone ? (
+            {quiet === undefined || health === 'early' || areIssuesDone ? (
               <Signals signals={signals} today={today} projectId={project.id} />
             ) : (
               <p className="verdict" data-kind={health}>
@@ -1107,7 +1159,8 @@ export const ProjectView = ({
                 { finishedOn },
                 {
                   text: movedText('delivery', before, finishedOn),
-                  undo: () => run(() => tracker.updateProject(project.id, { finishedOn: before })),
+                  undo: async () =>
+                    run(async () => tracker.updateProject(project.id, { finishedOn: before })),
                 },
               )
             }}

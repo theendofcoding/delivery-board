@@ -1,8 +1,8 @@
 /** What happens to a project when someone moves its bar on the timeline. SPEC.md has the rules. */
-import { commitmentsOf, finishOn, pausedOn, workdaysBetween, workdaysIn } from './calendar.ts'
-import { addDays, isWorkday, earliest, latest, type Day, type Span } from './day.ts'
+import { aroundIn, finishOn, pausedOn, workdaysBetween, workdaysIn } from './calendar.ts'
+import { addDays, type Day, earliest, isWorkday, latest, type Span } from './day.ts'
 import type { PlannedProject, Suggested, WholePlan } from './model.ts'
-import { choiceOf, setByPerson, withChoice, type Choice } from './schedule.ts'
+import { type Choice, choiceOf, setByPerson, withChoice } from './schedule.ts'
 import { dayAfter, lastToEnd } from './waiting.ts'
 
 /** Dragging the bar, or only one of its ends, by this many days. Then who gives it to whom. */
@@ -15,7 +15,8 @@ export type Move = {
 
 export type Moved = { to: Choice; suggested: Suggested }
 
-const never = (): boolean => false
+/** For counting every working day, also when someone is away. */
+const isNeverOff = (): boolean => false
 
 /** The first working day from this one on, or going back. */
 const nearestWorkday = (day: Day, step: 1 | -1): Day =>
@@ -24,16 +25,20 @@ const nearestWorkday = (day: Day, step: 1 | -1): Day =>
 /** The start that leaves this many working days until the end. */
 const startFor = (end: Day, workdays: number): Day => {
   let day = nearestWorkday(end, -1)
-  for (let left = workdays; left > 1; left -= 1) day = nearestWorkday(addDays(day, -1), -1)
+  for (let left = workdays; left > 1; left -= 1) {
+    day = nearestWorkday(addDays(day, -1), -1)
+  }
   return day
 }
 
 /** When it is finished, with its duration and buffer, for these people. */
 const endFor = (planned: PlannedProject, startOn: Day, whole: WholePlan): Day | null => {
   const { plan, period } = planned
-  if (plan.durationWeeks === null || period === null) return null
+  if (period === null || plan.durationWeeks === null) {
+    return null
+  }
   const workdays = workdaysIn(plan.durationWeeks, period.team.bufferShare)
-  const isOff = pausedOn(planned, plan.personIds, period, whole.periods, commitmentsOf(whole))
+  const isOff = pausedOn(planned, plan.personIds, period, aroundIn(whole))
   return finishOn(startOn, workdays, isOff)
 }
 
@@ -45,22 +50,36 @@ const endFor = (planned: PlannedProject, startOn: Day, whole: WholePlan): Day | 
  */
 export const placeToDragFrom = (planned: PlannedProject, whole: WholePlan): Span | null => {
   const { project, plan, period } = planned
-  if (project.startOn !== null || project.finishedOn !== null || period === null) return null
-  if (plan.durationWeeks === null) return null
+  if (
+    period === null ||
+    project.startOn !== null ||
+    project.finishedOn !== null ||
+    plan.durationWeeks === null
+  ) {
+    return null
+  }
   const soonest = nearestWorkday(latest(addDays(whole.today, 1), period.startOn), 1)
-  if (soonest > period.endOn) return null
+  if (soonest > period.endOn) {
+    return null
+  }
   const end = lastToEnd(planned, whole)?.end ?? null
   const ready = end === null ? soonest : latest(soonest, dayAfter(end))
   const first = ready > earliest(period.endOn, project.dueOn ?? period.endOn) ? soonest : ready
-  if (project.dueOn === null) return { from: first, to: endFor(planned, first, whole) ?? first }
-  if (project.dueOn < first) return null
+  if (project.dueOn === null) {
+    return { from: first, to: endFor(planned, first, whole) ?? first }
+  }
+  if (project.dueOn < first) {
+    return null
+  }
   const workdays = workdaysIn(plan.durationWeeks, period.team.bufferShare)
   const start = earliest(startFor(project.dueOn, workdays), nearestWorkday(period.endOn, -1))
   return { from: latest(first, start), to: project.dueOn }
 }
 
 const peopleAfter = (personIds: readonly string[], person: Move['person']): string[] => {
-  if (!person || person.from === person.to) return [...personIds]
+  if (!person || person.from === person.to) {
+    return [...personIds]
+  }
   const others = personIds.filter((id) => id !== person.from && id !== person.to)
   const place = person.from === null ? others.length : personIds.indexOf(person.from)
   return person.to === null
@@ -98,18 +117,19 @@ export const moveProject = (
     const placed = withChoice(planned, { startOn, dueOn: null, personIds })
     const following = isEndSet ? null : endFor(placed, startOn, whole)
     isEndFromDuration = following !== null
-    if (following !== null) dueOn = following
-    else if (dueOn !== null) {
+    if (following !== null) {
+      dueOn = following
+    } else if (dueOn !== null) {
       dueOn = finishOn(
         startOn,
-        Math.max(workdaysBetween({ from: shown.from, to: end }, never), 1),
-        never,
+        Math.max(workdaysBetween({ from: shown.from, to: end }, isNeverOff), 1),
+        isNeverOff,
       )
     }
   }
 
   const { suggested } = planned.plan
-  const isPersonSame = personIds.join() === from.personIds.join()
+  const isPersonSame = personIds.join(',') === from.personIds.join(',')
   const keep = (field: 'startOn' | 'dueOn', now: Day | null): Day | null =>
     now === from[field] ? (suggested?.[field] ?? null) : null
   return {
@@ -125,5 +145,5 @@ export const moveProject = (
 /** How many working days later it is, or earlier when negative. */
 export const workdaysMoved = (before: Day, after: Day): number =>
   after >= before
-    ? workdaysBetween({ from: addDays(before, 1), to: after }, never)
-    : -workdaysBetween({ from: addDays(after, 1), to: before }, never)
+    ? workdaysBetween({ from: addDays(before, 1), to: after }, isNeverOff)
+    : -workdaysBetween({ from: addDays(after, 1), to: before }, isNeverOff)

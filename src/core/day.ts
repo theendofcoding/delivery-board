@@ -13,7 +13,9 @@ const remembered = <From, To>(work: (from: From) => To): ((from: From) => To) =>
   const known = new Map<From, To>()
   return (from) => {
     const before = known.get(from)
-    if (before !== undefined) return before
+    if (before !== undefined) {
+      return before
+    }
     const answer = work(from)
     known.set(from, answer)
     return answer

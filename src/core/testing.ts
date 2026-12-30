@@ -2,10 +2,10 @@
 import { addDays, type Day } from './day.ts'
 import {
   defaultPlan,
-  type Project,
-  type ProjectPlan,
   type Period,
   type PlannedProject,
+  type Project,
+  type ProjectPlan,
   type StoredPeriod,
   type Team,
   type WholePlan,
@@ -77,6 +77,29 @@ export const planned = (
     issues: [],
   }
 }
+
+/** What a test can say about a project and its plan, all in one place. */
+export type Fields = Partial<
+  Project & Pick<ProjectPlan, 'durationWeeks' | 'firmOn' | 'personIds' | 'rank' | 'suggested'>
+> & { waitsFor?: readonly PlannedProject[] }
+
+/** A project of one week that nobody has planned. The number in its title is its place in the list. */
+export const idea = (
+  title: string,
+  {
+    durationWeeks = 1,
+    firmOn = null,
+    personIds = [],
+    rank = Number(title.replaceAll(/\D/gu, '')),
+    suggested = null,
+    waitsFor = [],
+    ...project
+  }: Fields = {},
+): PlannedProject =>
+  planned(
+    { title, startOn: null, waitsForIds: waitsFor.map((one) => one.project.id), ...project },
+    { durationWeeks, firmOn, personIds, rank, suggested },
+  )
 
 export const wholePlan = (
   own: Period,

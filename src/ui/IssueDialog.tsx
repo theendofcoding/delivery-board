@@ -1,12 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { daysWaiting } from '../core/board.ts'
 import { formatMoment } from '../core/day.ts'
 import {
   currentStatus,
-  STATUS_LABELS,
-  STATUSES,
   type Issue,
   type PlannedProject,
+  STATUS_LABELS,
+  STATUSES,
   type Team,
 } from '../core/model.ts'
 import { projectState } from '../core/planning.ts'
@@ -32,17 +32,19 @@ import { Removal } from './Removal.tsx'
 import { projectHref, showWhole } from './route.ts'
 import { TextEditor } from './TextEditor.tsx'
 import { Texts } from './Texts.tsx'
-import type { Workspace } from './useWorkspace.ts'
+import { noChange, type Workspace } from './useWorkspace.ts'
 
 /** Grows with its text, unlike an input. It saves when the person leaves it. */
-const TitleField = ({ issue, workspace: { tracker, run } }: Shared) => {
+const TitleField = ({ issue, workspace: { tracker, run } }: Shared): ReactElement => {
   const ref = useRef<HTMLTextAreaElement>(null)
   const { id, title } = issue
   /** The title that the field had last without the person. */
   const shownRef = useRef(title)
   useLayoutEffect(() => {
     // Someone else can change it too, but not what a person is typing.
-    if (ref.current?.value !== shownRef.current) return
+    if (ref.current?.value !== shownRef.current) {
+      return
+    }
     ref.current.value = title
     shownRef.current = title
   }, [title])
@@ -61,7 +63,9 @@ const TitleField = ({ issue, workspace: { tracker, run } }: Shared) => {
           field.value = title
           shownRef.current = title
         }
-        if (event.key !== 'Enter') return
+        if (event.key !== 'Enter') {
+          return
+        }
         event.preventDefault()
         // That saves it, and the keyboard goes on from here.
         field.closest<HTMLElement>('.issue')?.focus()
@@ -69,13 +73,17 @@ const TitleField = ({ issue, workspace: { tracker, run } }: Shared) => {
       onBlur={({ currentTarget }) => {
         const { value } = currentTarget
         // Someone can paste a title of several lines.
-        const next = value.replaceAll(/\s+/g, ' ').trim()
+        const next = value.replaceAll(/\s+/gu, ' ').trim()
         currentTarget.value = next === '' ? title : next
         shownRef.current = currentTarget.value
-        if (next === '' || next === title || value === title) return
-        void run(() => tracker.updateIssue(id, { title: next }), {
-          text: `Renamed it to “${next}”.`,
-          undo: () => run(() => tracker.updateIssue(id, { title })),
+        if (next === '' || next === title || value === title) {
+          return
+        }
+        void run(async () => tracker.updateIssue(id, { title: next }), {
+          notice: {
+            text: `Renamed it to “${next}”.`,
+            undo: async () => run(async () => tracker.updateIssue(id, { title })),
+          },
         })
       }}
     />
@@ -95,7 +103,7 @@ const IssueView = ({
   planned: PlannedProject
   team: Team
   taker: Taker | null
-}) => {
+}): ReactElement => {
   const { people, today } = workspace
   const { project } = planned
   const waiting = daysWaiting(issue, today)
@@ -109,7 +117,9 @@ const IssueView = ({
             value={currentStatus(issue)}
             onChange={(event) => {
               const to = STATUSES.find((status) => status === event.target.value)
-              if (to) void moveIssue(workspace, issue, to, taker)
+              if (to !== undefined) {
+                void moveIssue(workspace, issue, to, taker)
+              }
             }}
           >
             {STATUSES.map((status) => (
@@ -151,7 +161,12 @@ type Props = Parameters<typeof IssueView>[0] & {
   onGone: () => void
 }
 
-const IssueRemoval = ({ issue, planned, workspace, onGone }: Omit<Props, 'team' | 'taker'>) => (
+const IssueRemoval = ({
+  issue,
+  planned,
+  workspace,
+  onGone,
+}: Omit<Props, 'team' | 'taker'>): ReactElement => (
   <Removal
     kind="issue"
     of={issue}
@@ -163,7 +178,7 @@ const IssueRemoval = ({ issue, planned, workspace, onGone }: Omit<Props, 'team' 
 )
 
 /** Between the whole page, and a window above the screen that it was opened from. */
-const SizeButton = ({ isWhole }: { isWhole: boolean }) => {
+const SizeButton = ({ isWhole }: { isWhole: boolean }): ReactElement => {
   const label = isWhole ? 'Leave full page' : 'Full page'
   return (
     <button
@@ -187,7 +202,11 @@ const SizeButton = ({ isWhole }: { isWhole: boolean }) => {
 }
 
 /** Above the screen that it was opened from. */
-export const IssueDialog = ({ onClose, onGone, ...props }: Props & { onClose: () => void }) => (
+export const IssueDialog = ({
+  onClose,
+  onGone,
+  ...props
+}: Props & { onClose: () => void }): ReactElement => (
   <Dialog
     title={props.issue.title}
     className="wide"
@@ -212,7 +231,7 @@ export const IssuePage = ({
 }: Omit<Props, 'taker'> & {
   /** For someone who opened it from another screen. */
   onClose: (() => void) | null
-}) => {
+}): ReactElement => {
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('[data-first]')?.focus({ preventScroll: true })
@@ -238,7 +257,7 @@ export const IssuePage = ({
 }
 
 /** A new issue that was not added is still there the next time, for the same project or, from a board with several, for any of them. */
-const newIssueKeys = (page: string) => ({
+const newIssueKeys = (page: string): { title: string; description: string } => ({
   title: `${page} new issue title`,
   description: `${page} new issue description`,
 })
@@ -262,7 +281,7 @@ export const NewIssueDialog = ({
   workspace: Workspace
   onAdded?: (projectId: string) => void
   onClose: () => void
-}) => {
+}): ReactElement => {
   const only = projects.length === 1 ? projects[0]?.project : undefined
   const [keys] = useState(() => newIssueKeys(only?.id ?? 'board'))
   const [who, setWho] = useState(assigneeId)
@@ -270,7 +289,7 @@ export const NewIssueDialog = ({
   /** Whether it stays open for the next one, and how many times it has started again. */
   const [isMore, setIsMore] = useState(false)
   const [round, setRound] = useState(0)
-  const startNext = () => {
+  const startNext = (): void => {
     setRound((before) => before + 1)
   }
   const formRef = useFocusAfter<HTMLFormElement>(
@@ -279,17 +298,23 @@ export const NewIssueDialog = ({
   )
   // The next one starts with its title, also when the button for the one before has the focus.
   useEffect(() => {
-    if (round > 0) formRef.current?.querySelector<HTMLElement>('[name=title]')?.focus()
+    if (round > 0) {
+      formRef.current?.querySelector<HTMLElement>('[name=title]')?.focus()
+    }
   }, [round, formRef])
   const [chosenId, setChosenId] = useState(only?.id)
   const chosen = projects.find(({ project }) => project.id === chosenId)?.project
   /** Until someone chooses one, an issue goes where its project is. */
   const [asked, setAsked] = useState<string | null>(null)
   const sourceId = openSource(workspace.sources, asked ?? chosen?.sourceId ?? '')?.id ?? ''
-  const remind = () => {
-    if (Object.values(keys).every((key) => draftOf(key) === undefined)) return
-    void workspace.run(() => Promise.resolve(), {
-      text: `Your new issue${only ? ` for “${only.title}”` : ''} is not added yet. Its text is still there when you add one.`,
+  const remind = (): void => {
+    if (Object.values(keys).every((key) => draftOf(key) === undefined)) {
+      return
+    }
+    void workspace.run(noChange, {
+      notice: {
+        text: `Your new issue${only ? ` for “${only.title}”` : ''} is not added yet. Its text is still there when you add one.`,
+      },
     })
   }
   const remindRef = useRef(remind)
@@ -297,10 +322,12 @@ export const NewIssueDialog = ({
     remindRef.current = remind
   })
   // Going to another place, with the link of a message for example, closes it too.
-  const [place] = useState(window.location.hash)
+  const [place] = useState(globalThis.location.hash)
   useEffect(
     () => () => {
-      if (window.location.hash !== place) remindRef.current()
+      if (globalThis.location.hash !== place) {
+        remindRef.current()
+      }
     },
     [place],
   )
@@ -319,10 +346,12 @@ export const NewIssueDialog = ({
         ref={formRef}
         onSubmit={(event) => {
           event.preventDefault()
+          // The keys can ask for it twice.
+          if (!chosen || isSaving) {
+            return
+          }
           const form = event.currentTarget
           const title = readForm(form)('title')
-          // The keys can ask for it twice.
-          if (!chosen || isSaving) return
           const description = draftOf(keys.description) ?? ''
           // From here, someone can close this and start another one.
           forgetDraft(keys.title)
@@ -334,11 +363,13 @@ export const NewIssueDialog = ({
             sourceId,
             assigneeId: who,
             isInSight: isInSight?.(who) ?? true,
-          }).then((saved) => {
-            if (saved) {
+          }).then((outcome) => {
+            if (outcome === 'saved') {
               onAdded?.(chosen.id)
               // Someone can have closed it, and opened a new one.
-              if (!isMore && form.isConnected) onClose()
+              if (!isMore && form.isConnected) {
+                onClose()
+              }
               return
             }
             // Someone can be writing another one by now.
@@ -347,12 +378,18 @@ export const NewIssueDialog = ({
               keepDraft(keys.title, title)
               keepDraft(keys.description, description)
             }
-            if (!isMore) setIsSaving(false)
-            else if (isFree) startNext()
+            if (!isMore) {
+              setIsSaving(false)
+            } else if (isFree) {
+              startNext()
+            }
           })
           // The next one does not wait for this one.
-          if (isMore) startNext()
-          else setIsSaving(true)
+          if (isMore) {
+            startNext()
+          } else {
+            setIsSaving(true)
+          }
         }}
       >
         <Field label="Title">

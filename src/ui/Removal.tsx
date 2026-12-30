@@ -1,17 +1,18 @@
 /** The two ways out for a project or an issue that nobody needs anymore, in a menu. */
-import { useId, useRef, useState } from 'react'
+import { type ReactElement, useId, useRef, useState } from 'react'
 import type { Issue, Project } from '../core/model.ts'
+import { isNormalizedError, noThrow } from '../noThrow.ts'
 import { Refusal } from '../ports.ts'
 import { takeDrafts } from './drafts.ts'
 import { Dialog, plural } from './parts.tsx'
 import { issueHref, projectHref } from './route.ts'
 import type { Kind } from './Texts.tsx'
-import type { Notice, Workspace } from './useWorkspace.ts'
+import type { Notice, Outcome, Workspace } from './useWorkspace.ts'
 
 /** Resolves on the next screen. Before, this one would say that what it shows is gone. */
-const leaving = (leave: () => void): Promise<void> =>
+const leaving = async (leave: () => void): Promise<void> =>
   new Promise((resolve) => {
-    window.addEventListener(
+    globalThis.addEventListener(
       'hashchange',
       () => {
         resolve()
@@ -41,11 +42,14 @@ export const Removal = ({
   workspace: Workspace
   /** Goes to another screen. */
   onLeave: () => void
-}) => {
+}): ReactElement | null => {
   const menuId = useId()
   const menuRef = useRef<HTMLDivElement>(null)
   const [isAsking, setIsAsking] = useState(false)
-  const own = plural(issues, 'issue')
+
+  if (isOver && !canDelete) {
+    return null
+  }
 
   /** It is gone from the screen at once, and comes back when the tracker refuses. */
   const end = async (
@@ -53,41 +57,50 @@ export const Removal = ({
     save: () => Promise<void>,
     text: string,
     undo?: () => Promise<void>,
-  ) => {
+  ): Promise<void> => {
     // First, so that leaving does not say that they are not sent.
     const bringBack = takeDrafts(id)
     await leaving(onLeave)
-    const saving: Promise<boolean> = run(
-      () =>
-        save().catch((reason: unknown) => {
-          // Before the message, which leads to them.
-          bringBack()
-          console.error(reason)
-          // On another screen by now, someone has to know what is back.
-          throw new Refusal(`“${title}” could not be ${done}, so it is back.`, {
-            text: `Open ${kind}`,
-            href: kind === 'issue' ? issueHref(id) : projectHref(id),
-          })
-        }),
-      {
-        ...effect,
-        text: `${text} ${effect?.text ?? ''}`.trim(),
-        ...(undo && {
-          undo: () => {
-            bringBack()
-            // Without anything to undo, a tracker could give it another status than it has.
-            const undoSaved = async () => {
-              if (await saving) await undo()
-            }
-            return run(undoSaved, undefined, { id, isGone: false })
-          },
-        }),
+    const saving: Promise<Outcome> = run(
+      async () => {
+        const saved = await noThrow(save)
+        if (!isNormalizedError(saved)) {
+          return
+        }
+        // Before the message, which leads to them.
+        bringBack()
+        console.error(saved.cause)
+        // On another screen by now, someone has to know what is back.
+        throw new Refusal(`“${title}” could not be ${done}, so it is back.`, {
+          text: `Open ${kind}`,
+          href: kind === 'issue' ? issueHref(id) : projectHref(id),
+        })
       },
-      { id, isGone: true },
+      {
+        notice: {
+          ...effect,
+          text: `${text} ${effect?.text ?? ''}`.trim(),
+          ...(undo && {
+            undo: async () => {
+              bringBack()
+              return run(
+                async () => {
+                  // Without anything to undo, a tracker could give it another status than it has.
+                  if ((await saving) === 'saved') {
+                    await undo()
+                  }
+                },
+                { expected: { id, isGone: false } },
+              )
+            },
+          }),
+        },
+        expected: { id, isGone: true },
+      },
     )
   }
 
-  if (isOver && !canDelete) return null
+  const own = plural(issues, 'issue')
   const label = `More for this ${kind}`
   return (
     <>
@@ -107,9 +120,9 @@ export const Removal = ({
             onClick={() =>
               void end(
                 'canceled',
-                () => tracker.cancel(id),
+                async () => tracker.cancel(id),
                 `Canceled “${title}”. It stays in ${tracker.name}${issues > 0 ? `, with its ${own}` : ''}.`,
-                () => tracker.restore(id),
+                async () => tracker.restore(id),
               )
             }
           >
@@ -158,7 +171,9 @@ export const Removal = ({
             <button
               type="button"
               className="primary danger"
-              onClick={() => void end('deleted', () => tracker.remove(id), `Deleted “${title}”.`)}
+              onClick={() =>
+                void end('deleted', async () => tracker.remove(id), `Deleted “${title}”.`)
+              }
             >
               Delete {kind}
             </button>

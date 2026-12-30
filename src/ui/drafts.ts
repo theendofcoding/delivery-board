@@ -12,14 +12,17 @@ export const commentKey = (id: string): string => `${id} comment`
 /** For a comment that is there already. */
 export const editKey = (id: string, commentId: string): string => `${id} edit ${commentId}`
 export const hasEdits = (id: string): boolean =>
-  [...drafts.keys()].some((key) => key.startsWith(editKey(id, '')))
+  [...drafts].some(([key]) => key.startsWith(editKey(id, '')))
 export const descriptionKey = (id: string): string => `${id} description`
 
 export const draftOf = (key: string): string | undefined => drafts.get(key)
 /** Without a text, or with the one it started from, there is nothing to keep. */
 export const keepDraft = (key: string, text: string, saved = ''): void => {
-  if (text.trim() === saved.trim()) drafts.delete(key)
-  else drafts.set(key, text)
+  if (text.trim() === saved.trim()) {
+    drafts.delete(key)
+  } else {
+    drafts.set(key, text)
+  }
 }
 export const forgetDraft = (key: string): void => {
   drafts.delete(key)
@@ -30,9 +33,13 @@ export const forgetDraft = (key: string): void => {
  */
 export const takeDrafts = (id: string): (() => void) => {
   const taken = [...drafts].filter(([key]) => key.startsWith(`${id} `))
-  for (const [key] of taken) drafts.delete(key)
+  for (const [key] of taken) {
+    drafts.delete(key)
+  }
   return () => {
-    for (const [key, text] of taken.splice(0)) drafts.set(key, text)
+    for (const [key, text] of taken.splice(0)) {
+      drafts.set(key, text)
+    }
   }
 }
 export const forgetDrafts = (): void => {
@@ -51,7 +58,9 @@ let changes: readonly Change[] = []
 const watchers = new Set<() => void>()
 const setChanges = (next: readonly Change[]): void => {
   changes = next
-  for (const watch of watchers) watch()
+  for (const watch of watchers) {
+    watch()
+  }
 }
 const watchChanges = (watch: () => void) => {
   watchers.add(watch)
@@ -87,4 +96,6 @@ export const addressFor = (file: File): string => {
   return address
 }
 export const newImagesIn = (text: string): NewImage[] =>
-  [...files].flatMap(([address, file]) => (text.includes(address) ? [{ address, file }] : []))
+  [...files]
+    .filter(([address]) => text.includes(address))
+    .map(([address, file]) => ({ address, file }))

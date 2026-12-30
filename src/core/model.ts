@@ -18,7 +18,7 @@ export const STATUS_LABELS: Record<Status, string> = {
 /**
  * Lives in the tracker. Names can change or repeat, so everything else refers to the `id`. The
  * `handle` tells two people with the same name apart: an email address, or a name to sign in with. That
- * name tags them after an "@" in a text.
+ * name tags them after an `@` in a text.
  */
 export type Person = { id: string; name: string; handle: string | null }
 
@@ -42,11 +42,13 @@ export type Source = {
 export const plain = (text: string): string =>
   text.normalize('NFD').replaceAll(/\p{M}/gu, '').toLowerCase()
 
+const withoutOwner = (name: string): string => name.slice(name.lastIndexOf('/') + 1)
+
 /** Without its owner, unless others have the same name: "shop" for "ana/shop". */
 export const shortName = (name: string, all: Iterable<string>): string => {
-  const short = (one: string) => one.slice(one.lastIndexOf('/') + 1)
-  const isAlone = [...all].every((one) => one === name || short(one) !== short(name))
-  return isAlone ? short(name) : name
+  const short = withoutOwner(name)
+  const isAlone = [...all].every((one) => one === name || withoutOwner(one) !== short)
+  return isAlone ? short : name
 }
 
 /**

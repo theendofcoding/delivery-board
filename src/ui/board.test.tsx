@@ -3,32 +3,42 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { addDays, formatDay } from '../core/day.ts'
-import { currentStatus, STATUSES } from '../core/model.ts'
+import { currentStatus, type Issue, type Status, STATUSES } from '../core/model.ts'
 import { Refusal } from '../ports.ts'
-import { boardHref, projectHref, issueHref, issuesHref } from './route.ts'
-import { TODAY, services, open, projectCalled, setUp, slowAnswer, write } from './testing.tsx'
+import { boardHref, issueHref, issuesHref, projectHref } from './route.ts'
+import {
+  open,
+  pause,
+  projectCalled,
+  services,
+  setUp,
+  slowAnswer,
+  TODAY,
+  write,
+} from './testing.tsx'
 
 setUp()
 
 /** The board has a row for each project, with a cell for each status. */
-const cellsOf = (column: string) => screen.getAllByRole('group', { name: column })
-const nameOfColumn = (column: string) =>
+const cellsOf = (column: string): HTMLElement[] => screen.getAllByRole('group', { name: column })
+const nameOfColumn = (column: string): HTMLElement =>
   screen.getByRole('heading', { level: 2, name: new RegExp(`^${column}`) })
-const cardsIn = (column: string) =>
+const cardsIn = (column: string): HTMLElement[] =>
   cellsOf(column).flatMap((cell) => within(cell).queryAllByRole('listitem'))
-const cellOf = (column: string, project: string) =>
+const cellOf = (column: string, project: string): HTMLElement =>
   within(screen.getByRole('region', { name: project })).getByRole('group', { name: column })
-const checkbox = (name: string) => screen.getByRole<HTMLInputElement>('checkbox', { name })
-const onNarrowScreen = () => {
-  vi.spyOn(window, 'matchMedia').mockImplementation(
-    () => Object.assign(new EventTarget(), { matches: true }) as MediaQueryList,
-  )
+const checkbox = (name: string): HTMLInputElement =>
+  screen.getByRole<HTMLInputElement>('checkbox', { name })
+const onNarrowScreen = (): void => {
+  // Every question about the screen gets the answer yes.
+  vi.spyOn(globalThis, 'matchMedia').mockReturnValue(globalThis.matchMedia('all'))
 }
-const listOf = (label: string) => screen.getByRole('button', { name: new RegExp(`^${label} `) })
+const listOf = (label: string): HTMLElement =>
+  screen.getByRole('button', { name: new RegExp(`^${label} `) })
 
 it('shows old finished issues on the board of one project, but not on the one for all', async () => {
   const { project } = await projectCalled('Security audit export')
-  const old = /^List the evidence the auditor asks for/
+  const old = /^List the evidence the auditor asks for/u
   await open('#board', 'Core team board')
   expect(screen.queryByRole('button', { name: old })).toBeNull()
   cleanup()
@@ -40,7 +50,7 @@ it('leads to the plan when nothing is in progress', async () => {
   const answer = await services.tracker.load()
   vi.spyOn(services.tracker, 'load').mockResolvedValue({ ...answer, projects: [], issues: [] })
   const user = await open('#board', 'Core team board')
-  screen.getByText(/^No project is in progress\./)
+  screen.getByText(/^No project is in progress\./u)
   await user.click(screen.getByRole('link', { name: 'Go to the plan' }))
   await screen.findByRole('heading', { level: 1, name: 'Cycle 7' })
 })
@@ -55,12 +65,12 @@ it('shows a started project from the backlog on the board of every team', async 
   })
   await services.planStore.updatePlan(project.id, { periodId: null })
   await open('#board', 'Core team board')
-  screen.getByRole('button', { name: /^Read the first file/ })
+  screen.getByRole('button', { name: /^Read the first file/u })
 })
 
 it('edits an issue, and saves its title when Escape closes it', async () => {
   const user = await open('#board', 'Core team board')
-  await user.click(screen.getByRole('button', { name: /^Suggest a spelling/ }))
+  await user.click(screen.getByRole('button', { name: /^Suggest a spelling/u }))
   const dialog = within(screen.getByRole('dialog'))
   await user.selectOptions(dialog.getByLabelText('Status'), 'In review')
   await user.type(dialog.getByLabelText('Title'), ' for a word')
@@ -84,7 +94,7 @@ it('edits an issue, and saves its title when Escape closes it', async () => {
 it('moves a card to the column it is dropped on, and back', async () => {
   const user = await open('#board', 'Core team board')
   const title = 'Suggest a spelling'
-  const isIn = (column: string) =>
+  const isIn = (column: string): boolean =>
     cardsIn(column).some((card) => within(card).queryByText(title) !== null)
   expect(isIn('In progress')).toBe(true)
   const { issues } = await services.tracker.load()
@@ -106,11 +116,13 @@ it('shows one person on the board, and keeps that in the link', async () => {
   await user.click(listOf('Person'))
   await user.click(checkbox('Wei Chen'))
   await waitFor(() => {
-    expect(window.location.hash).toBe('#board-core--person-4')
+    expect(globalThis.location.hash).toBe('#board-core--person-4')
   })
   const { issues } = await services.tracker.load()
-  expect(cardsIn('In progress')).not.toEqual([])
-  for (const card of cardsIn('In progress')) within(card).getByText('Wei Chen')
+  expect(cardsIn('In progress')).not.toStrictEqual([])
+  for (const card of cardsIn('In progress')) {
+    within(card).getByText('Wei Chen')
+  }
   expect(issues.some(({ assigneeId }) => assigneeId === null)).toBe(true)
 
   await user.click(screen.getByRole('button', { name: 'Add issue' }))
@@ -119,15 +131,15 @@ it('shows one person on the board, and keeps that in the link', async () => {
   await user.type(dialog.getByLabelText('Title'), 'Something new')
   await user.selectOptions(dialog.getByLabelText('Started project'), 'Security audit export')
   await user.click(dialog.getByRole('button', { name: 'Add issue' }))
-  await screen.findByText(/^Added “Something new”( for .+)?\.$/)
+  await screen.findByText(/^Added “Something new”( for .+)?\.$/u)
   const added = (await services.tracker.load()).issues.at(-1)
-  expect([added?.title, added?.assigneeId]).toEqual(['Something new', 'person-4'])
+  expect([added?.title, added?.assigneeId]).toStrictEqual(['Something new', 'person-4'])
 
   await user.click(listOf('Person'))
   await user.click(checkbox('Wei Chen'))
   await user.click(checkbox('No assignee'))
   await waitFor(() => {
-    expect(window.location.hash).toBe('#board-core--nobody')
+    expect(globalThis.location.hash).toBe('#board-core--nobody')
   })
   expect(screen.queryByText('Something new')).toBeNull()
 })
@@ -157,7 +169,7 @@ it('gives an issue the whole page from its own link, and keeps an unsent comment
   await screen.findByRole('heading', { level: 1, name: 'Suggest a spelling' })
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getByLabelText('Add a comment').textContent).toBe('Half a thou')
-  window.history.back()
+  globalThis.history.back()
   await screen.findByRole('heading', { level: 1, name: 'Search that forgives typos' })
   expect(screen.queryByRole('dialog')).toBeNull()
   cleanup()
@@ -166,14 +178,14 @@ it('gives an issue the whole page from its own link, and keeps an unsent comment
 
 it('goes back to the board that an issue was opened from, also after a visit to its project', async () => {
   const user = await open('#board-core--person-2', 'Core team board')
-  const isOnBoard = () =>
+  const expectBoard = async (): Promise<void> =>
     waitFor(() => {
-      expect(window.location.hash).toBe('#board-core--person-2')
+      expect(globalThis.location.hash).toBe('#board-core--person-2')
       expect(screen.queryByRole('dialog')).toBeNull()
     })
   await user.click(screen.getByRole('button', { name: 'Suggest a spelling' }))
   await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close' }))
-  await isOnBoard()
+  await expectBoard()
 
   await user.click(screen.getByRole('button', { name: 'Suggest a spelling' }))
   await user.click(
@@ -186,22 +198,22 @@ it('goes back to the board that an issue was opened from, also after a visit to 
   expect(screen.getByRole('link', { name: 'Board' }).getAttribute('href')).toBe(
     '#board-core--person-2',
   )
-  window.history.back()
+  globalThis.history.back()
   await screen.findByRole('dialog')
   screen.getByRole('heading', { level: 1, name: 'Core team board', hidden: true })
   await user.click(screen.getByRole('button', { name: 'Close' }))
-  await isOnBoard()
+  await expectBoard()
 })
 
 it('goes from person to person on the board, and says so when someone has nothing', async () => {
   const user = await open('#board-core--person-4', 'Core team board')
   await user.click(screen.getByRole('link', { name: 'Next person: Leo Martin' }))
-  await screen.findByText(/^Leo Martin has no open or recently finished issues\./)
+  await screen.findByText(/^Leo Martin has no open or recently finished issues\./u)
   await user.click(screen.getByRole('link', { name: 'Next person: No assignee' }))
   await waitFor(() => {
-    expect(screen.queryByText(/has no open or recently/)).toBeNull()
+    expect(screen.queryByText(/has no open or recently/u)).toBeNull()
   })
-  expect(screen.queryByRole('link', { name: /^Next person/ })).toBeNull()
+  expect(screen.queryByRole('link', { name: /^Next person/u })).toBeNull()
 })
 
 it('gives an issue to someone, asks why it is blocked, and undoes it inside the dialog', async () => {
@@ -231,11 +243,13 @@ it('asks whether customers have it after the last issue', async () => {
   const { project } = await projectCalled('Sign in with a passkey')
   const { issues } = await services.tracker.load()
   const own = issues.filter(({ projectId }) => projectId === project.id)
-  for (const { id } of own.slice(1)) await services.tracker.moveIssue(id, 'done')
+  for (const { id } of own.slice(1)) {
+    await services.tracker.moveIssue(id, 'done')
+  }
   const user = await open(issueHref(own[0]?.id ?? ''), own[0]?.title ?? '')
   await user.selectOptions(screen.getByLabelText('Status'), 'Done')
   await screen.findByText(
-    / is done, the last issue of “Sign in with a passkey”\. Do customers have it\?$/,
+    / is done, the last issue of “Sign in with a passkey”\. Do customers have it\?$/u,
   )
   expect(
     screen.getByRole('link', { name: 'Open project', hidden: true }).getAttribute('href'),
@@ -246,10 +260,11 @@ it('goes to the field that a message asks about', async () => {
   const user = await open('#board', 'Core team board')
   const { issues } = await services.tracker.load()
   const issue = issues.find(({ title }) => title === 'Update the help page')
-  const drop = (column: string) =>
+  const drop = (column: string): void => {
     fireEvent.drop(nameOfColumn(column), {
       dataTransfer: { getData: () => issue?.id },
     })
+  }
   drop('In progress')
   await user.click(await screen.findByRole('link', { name: 'Say who', hidden: true }))
   await waitFor(() => {
@@ -271,11 +286,11 @@ it('says that a description is not saved yet, and keeps it, when someone goes ba
   await user.click(screen.getByRole('button', { name: 'Suggest a spelling' }))
   await user.click(await screen.findByRole('button', { name: 'Add a description' }))
   await write('Description', 'Like a search engine')
-  window.history.back()
+  globalThis.history.back()
   await screen.findByText('Your description of “Suggest a spelling” is not saved yet.')
   await user.click(screen.getByRole('link', { name: 'Open issue' }))
   await user.click(await screen.findByRole('button', { name: 'Save' }))
-  await screen.findByText(/^Changed the description of /)
+  await screen.findByText(/^Changed the description of /u)
   const { issues } = await services.tracker.load()
   expect(issues.find(({ title }) => title === 'Suggest a spelling')?.description).toBe(
     'Like a search engine',
@@ -285,11 +300,11 @@ it('says that a description is not saved yet, and keeps it, when someone goes ba
 it('gives an issue to the person who came looking for one', async () => {
   const user = await open('#board-core--person-0', 'Core team board')
   await user.click(screen.getByRole('link', { name: 'See issues without an assignee' }))
-  await screen.findByText(/^An issue you move out of To do here goes to/)
+  await screen.findByText(/^An issue you move out of To do here goes to/u)
   expect(
     screen.getByRole('link', { name: 'Previous person: Priya Nair' }).getAttribute('href'),
   ).toBe('#board-core--person-0')
-  const issue = async () =>
+  const issue = async (): Promise<Issue | undefined> =>
     (await services.tracker.load()).issues.find(({ title }) => title === 'Update the help page')
   const { id } = (await issue()) ?? {}
   fireEvent.drop(nameOfColumn('In progress'), {
@@ -312,21 +327,25 @@ it('gives an issue to the person who came looking for one', async () => {
 it('leaves an issue where it is when the person who takes it has no access', async () => {
   vi.spyOn(console, 'error').mockReturnValue()
   await open('#board-core--nobody------person-0', 'Core team board')
-  const issue = async () =>
+  const issue = async (): Promise<Issue | undefined> =>
     (await services.tracker.load()).issues.find(({ title }) => title === 'Update the help page')
   const { id } = (await issue()) ?? {}
-  services.tracker.updateIssue = () => Promise.reject(new Refusal('Priya Nair has no access.'))
+  services.tracker.updateIssue = async () => {
+    throw new Refusal('Priya Nair has no access.')
+  }
   fireEvent.drop(nameOfColumn('In progress'), {
     dataTransfer: { getData: () => id },
   })
   await screen.findByText('Priya Nair has no access.')
-  expect((await issue())?.statusChanges).toEqual([])
+  expect((await issue())?.statusChanges).toStrictEqual([])
 })
 
 it('leaves started work without an owner when it only moves on', async () => {
   const { issues } = await services.tracker.load()
   const issue = issues.find(({ title }) => title === 'Update the help page')
-  if (!issue) throw new Error('No issue')
+  if (!issue) {
+    throw new Error('No issue')
+  }
   await services.tracker.moveIssue(issue.id, 'in-progress')
   await open('#board-core--nobody------person-0', 'Core team board')
   fireEvent.drop(nameOfColumn('In review'), {
@@ -345,32 +364,32 @@ it('leads to a new issue, and closes the message', async () => {
   await user.type(form.getByLabelText('Title'), title)
   await user.selectOptions(form.getByLabelText('Started project'), 'Security audit export')
   await user.click(form.getByRole('button', { name: 'Add issue' }))
-  await screen.findByText(/^Added “A name that is so long that nobody would want to…”\./)
+  await screen.findByText(/^Added “A name that is so long that nobody would want to…”\./u)
   await user.click(screen.getByRole('link', { name: 'Open issue' }))
   await screen.findByRole('dialog', { name: title })
-  expect(screen.queryByText(/^Added “/)).toBeNull()
+  expect(screen.queryByText(/^Added “/u)).toBeNull()
 
   await user.click(screen.getByRole('button', { name: 'Add a description' }))
   await write('Description', 'Two\nlines')
   await user.click(screen.getByRole('button', { name: 'Save' }))
-  await screen.findByText(/^Changed the description of /)
+  await screen.findByText(/^Changed the description of /u)
   await user.click(screen.getByRole('button', { name: 'Undo' }))
   await user.click(await screen.findByRole('button', { name: 'Add a description' }))
   await write('Description', 'Again')
   await user.click(screen.getByRole('button', { name: 'Save' }))
-  await screen.findByText(/^Changed the description of /)
+  await screen.findByText(/^Changed the description of /u)
   await user.click(screen.getByRole('button', { name: 'Close this message' }))
-  expect(screen.queryByText(/^Changed the description of /)).toBeNull()
+  expect(screen.queryByText(/^Changed the description of /u)).toBeNull()
 })
 
 it('comes back to the board of the person who looked for work', async () => {
   const user = await open('#board-core--person-0', 'Core team board')
   await user.click(screen.getByRole('link', { name: 'See issues without an assignee' }))
-  await screen.findByText(/^An issue you move out of To do here goes to/)
+  await screen.findByText(/^An issue you move out of To do here goes to/u)
   await user.click(screen.getByRole('link', { name: 'Team' }))
   await user.click(screen.getByRole('link', { name: 'Board' }))
   await waitFor(() => {
-    expect(window.location.hash).toBe('#board-core--person-0')
+    expect(globalThis.location.hash).toBe('#board-core--person-0')
   })
 })
 
@@ -387,26 +406,30 @@ it('makes web addresses in comments links', async () => {
 it('goes to the top of a column that someone swipes to, only on a phone', async () => {
   onNarrowScreen()
   await open('#board', 'Core team board')
-  const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => undefined)
+  const scrollBy = vi.spyOn(globalThis, 'scrollBy').mockImplementation(() => undefined)
   const lanes = document.querySelector<HTMLElement>('.lanes')
   const links = document.querySelector<HTMLElement>('.lane-links')
-  if (!lanes || !links) throw new Error('No columns')
+  if (!lanes || !links) {
+    throw new Error('No columns')
+  }
   lanes.querySelectorAll('section').forEach((lane, index) => {
-    Object.defineProperty(lane, 'offsetLeft', { value: index * 300 })
-    Object.defineProperty(lane, 'offsetWidth', { value: 300 })
+    Object.defineProperties(lane, {
+      offsetLeft: { value: index * 300 },
+      offsetWidth: { value: 300 },
+    })
   })
   vi.spyOn(lanes, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -400))
-  const swipeTo = async (left: number) => {
+  const swipeTo = async (left: number): Promise<void> => {
     lanes.scrollLeft = left
     fireEvent.scroll(lanes)
-    await act(() => new Promise((done) => setTimeout(done, 200)))
+    await pause(200)
   }
   await swipeTo(450)
   expect(scrollBy).not.toHaveBeenCalled()
   Object.defineProperty(links, 'offsetHeight', { value: 50 })
   await swipeTo(750)
   expect(scrollBy).toHaveBeenCalledWith({ top: -400 })
-  expect(links.querySelector('[aria-current]')?.textContent).toMatch(/^Blocked/)
+  expect(links.querySelector('[aria-current]')?.textContent).toMatch(/^Blocked/u)
   scrollBy.mockRestore()
 })
 
@@ -419,7 +442,7 @@ it('says that an undo worked, for a short while', async () => {
   await user.click(screen.getByRole('button', { name: 'Undo', hidden: true }))
   await screen.findByText('Undone.')
   expect(screen.queryByRole('button', { name: 'Undo', hidden: true })).toBeNull()
-  await act(() => vi.advanceTimersByTimeAsync(7000))
+  await act(async () => vi.advanceTimersByTimeAsync(7000))
   expect(screen.queryByText('Undone.')).toBeNull()
 })
 
@@ -427,16 +450,17 @@ it('takes a message away after a while, also when someone opens issues meanwhile
   const user = await open('#board', 'Core team board')
   await user.click(screen.getByRole('button', { name: 'Copy existing files' }))
   const status = await screen.findByLabelText('Status')
-  const later = setTimeout
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => vi.advanceTimersByTimeAsync(ms))
+  }
   fireEvent.change(status, { target: { value: 'blocked' } })
   await wait(0)
   await wait(12_000)
   screen.getByText('Moved “Copy existing files” to Blocked.')
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   // The address changes in real time.
-  await act(() => new Promise((done) => later(done, 50)))
+  await pause(50)
   expect(screen.queryByRole('dialog')).toBeNull()
   screen.getByText('Moved “Copy existing files” to Blocked.')
   await wait(9000)
@@ -457,7 +481,7 @@ it('says that a comment is not sent yet when its issue closes', async () => {
   await waitFor(() => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
-  expect(screen.queryByText(/is not sent yet/)).toBeNull()
+  expect(screen.queryByText(/is not sent yet/u)).toBeNull()
 })
 
 it('says when the person on the board is on support or away', async () => {
@@ -469,7 +493,9 @@ it('says when the person on the board is on support or away', async () => {
   screen.getByText(`On support until ${formatDay(turn?.to ?? '', TODAY)}.`)
   cleanup()
   await open(`#board-core--${personId}--nobody`, 'Core team board')
-  screen.getByText(RegExp(`^[A-Z].+ is on support until ${formatDay(turn?.to ?? '', TODAY)}\\.$`))
+  screen.getByText(
+    new RegExp(String.raw`^[A-Z].+ is on support until ${formatDay(turn?.to ?? '', TODAY)}\.$`),
+  )
   cleanup()
   // Their next turn follows right after this one.
   const next = { from: addDays(turn?.to ?? '', 1), to: addDays(turn?.to ?? '', 14) }
@@ -494,7 +520,18 @@ it('saves a description again after the first try failed', async () => {
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await screen.findByText('That change could not be saved. Try again.')
   await user.click(screen.getByRole('button', { name: 'Save' }))
-  await screen.findByText(/^Changed the description of /)
+  await screen.findByText(/^Changed the description of /u)
+})
+
+it('says that a change is saved when only reading the plan again fails', async () => {
+  const user = await open('#board', 'Core team board')
+  await user.click(screen.getByRole('button', { name: 'Copy existing files' }))
+  await user.click(await screen.findByRole('button', { name: 'Add a description' }))
+  vi.spyOn(services.tracker, 'load').mockRejectedValueOnce(new Error('Offline'))
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  await write('Description', 'From the old bucket')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByText('Saved, but the latest plan could not be loaded. Reload the page.')
 })
 
 it('shows a person what they have in projects that start later, after the rest', async () => {
@@ -513,7 +550,7 @@ it('shows a person what they have in projects that start later, after the rest',
 
 it('does not say that a comment is not sent while it is being sent, and keeps one that failed', async () => {
   const user = await open('#board', 'Core team board')
-  const send = async (text: string) => {
+  const send = async (text: string): Promise<void> => {
     await user.click(screen.getByRole('button', { name: 'Copy existing files' }))
     await write('Add a comment', text)
     await user.click(screen.getByRole('button', { name: 'Comment' }))
@@ -527,12 +564,12 @@ it('does not say that a comment is not sent while it is being sent, and keeps on
   await waitFor(() => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
-  expect(screen.queryByText(/is not sent yet/)).toBeNull()
+  expect(screen.queryByText(/is not sent yet/u)).toBeNull()
 
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   add.mockRejectedValueOnce(new Error('Offline'))
   await send('Second')
-  await screen.findByText(/^Your comment on .* is not sent yet\.$/)
+  await screen.findByText(/^Your comment on .* is not sent yet\.$/u)
   await user.click(screen.getByRole('button', { name: 'Copy existing files' }))
   expect((await screen.findByLabelText('Add a comment')).textContent).toBe('Second')
 })
@@ -541,8 +578,10 @@ it('does not take a card back into the column it comes from', async () => {
   await open('#board', 'Core team board')
   const card = screen.getByRole('button', { name: 'Copy existing files' }).closest('li')
   const own = card?.closest<HTMLElement>('.cell')
+  if (!card || !own) {
+    throw new Error('No card')
+  }
   const other = cellOf('Done', 'File uploads on the new storage')
-  if (!card || !own) throw new Error('No card')
   const dataTransfer = { setData: vi.fn(), getData: () => '' }
   fireEvent.dragStart(card, { dataTransfer })
   // An event that is not prevented means that nothing can be dropped there.
@@ -633,14 +672,16 @@ it('says how a project goes on its own board, and only the news of a person on t
 
 it('hides the whole column of finished issues', async () => {
   const { issues } = await projectCalled('Search that forgives typos')
-  for (const { id } of issues) await services.tracker.moveIssue(id, 'done')
+  for (const { id } of issues) {
+    await services.tracker.moveIssue(id, 'done')
+  }
   const user = await open('#board', 'Core team board')
-  expect(cardsIn('Done')).not.toEqual([])
+  expect(cardsIn('Done')).not.toStrictEqual([])
   // Everything in it is finished, so its row goes too.
   screen.getByRole('region', { name: 'Search that forgives typos' })
   await user.click(checkbox('Hide done'))
   expect(screen.queryByRole('region', { name: 'Search that forgives typos' })).toBeNull()
-  expect(screen.queryByRole('heading', { name: /^Done/ })).toBeNull()
+  expect(screen.queryByRole('heading', { name: /^Done/u })).toBeNull()
   expect(screen.queryByRole('group', { name: 'Done' })).toBeNull()
   await user.click(checkbox('Group by project'))
   expect(screen.queryByRole('region', { name: 'Done' })).toBeNull()
@@ -651,9 +692,11 @@ it('hides the whole column of finished issues', async () => {
 it('keeps a card in the row of its project', async () => {
   await open('#board', 'Core team board')
   const card = screen.getByRole('button', { name: 'Copy existing files' }).closest('li')
+  if (!card) {
+    throw new Error('No card')
+  }
   const there = cellOf('Done', 'File uploads on the new storage')
   const elsewhere = cellOf('Done', 'Security audit export')
-  if (!card) throw new Error('No card')
   const dataTransfer = { setData: vi.fn(), getData: () => '' }
   fireEvent.dragStart(card, { dataTransfer })
   // An event that is not prevented means that nothing can be dropped there.
@@ -691,7 +734,7 @@ it('shows only the first issues to do of a project, and the rest on request', as
 })
 
 it('works in a browser that keeps nothing', async () => {
-  const refuse = () => {
+  const refuse = (): never => {
     throw new Error('Not allowed')
   }
   vi.spyOn(Storage.prototype, 'getItem').mockImplementation(refuse)
@@ -728,20 +771,22 @@ it('shows a new issue, also in a folded row with many of them', async () => {
 })
 
 it('shows several people, and several projects, and keeps both in the link', async () => {
-  const replace = vi.spyOn(window.location, 'replace')
+  const replace = vi.spyOn(globalThis.location, 'replace')
   const user = await open('#board', 'Core team board')
   await user.click(listOf('Person'))
   await user.click(checkbox('Wei Chen'))
   await user.click(checkbox('Ana Souza'))
   await waitFor(() => {
-    expect(window.location.hash).toBe('#board-core--person-2--person-4')
+    expect(globalThis.location.hash).toBe('#board-core--person-2--person-4')
   })
   screen.getByRole('button', { name: 'Person Ana Souza +1' })
   // The whole choice is one step for Back.
-  expect(replace.mock.calls).toEqual([['#board-core--person-2--person-4']])
+  expect(replace.mock.calls).toStrictEqual([['#board-core--person-2--person-4']])
   // Between several people, there is no next one.
-  expect(screen.queryByRole('link', { name: /^(Next|Previous) person/ })).toBeNull()
-  for (const card of cardsIn('In progress')) within(card).getByText(/^(Wei Chen|Ana Souza)$/)
+  expect(screen.queryByRole('link', { name: /^(Next|Previous) person/u })).toBeNull()
+  for (const card of cardsIn('In progress')) {
+    within(card).getByText(/^(Wei Chen|Ana Souza)$/u)
+  }
   await user.keyboard('{Escape}')
   expect(document.activeElement).toBe(listOf('Person'))
   expect(screen.queryByRole('checkbox', { name: 'Everyone' })).toBeNull()
@@ -756,13 +801,13 @@ it('shows several people, and several projects, and keeps both in the link', asy
   await screen.findByRole('heading', { level: 1, name: audit.project.title })
   await user.click(checkbox(search.project.title))
   await screen.findByRole('heading', { level: 1, name: 'Core team board' })
-  expect(screen.getAllByRole('region').map((row) => row.getAttribute('aria-label'))).toEqual([
+  expect(screen.getAllByRole('region').map((row) => row.getAttribute('aria-label'))).toStrictEqual([
     audit.project.title,
     search.project.title,
   ])
   await user.click(checkbox('Any project'))
   await waitFor(() => {
-    expect(window.location.hash).toBe('#board-core--person-2--person-4')
+    expect(globalThis.location.hash).toBe('#board-core--person-2--person-4')
   })
   await user.click(document.body)
   expect(screen.queryByRole('checkbox', { name: 'Any project' })).toBeNull()
@@ -781,7 +826,7 @@ it('has a list that works with the keys', async () => {
   })
   await user.keyboard(' ')
   await waitFor(() => {
-    expect(window.location.hash).toMatch(/^#board-core--person-\d+$/)
+    expect(globalThis.location.hash).toMatch(/^#board-core--person-\d+$/u)
   })
 })
 
@@ -796,11 +841,12 @@ it('names the projects inside each column on a narrow screen', async () => {
 it('moves a card at once, also in a slow tracker, and back when that fails', async () => {
   const user = await open('#board', 'Core team board')
   const { answer, finish } = slowAnswer()
-  const move = vi
-    .spyOn(services.tracker, 'moveIssue')
-    .mockImplementationOnce(() => answer.then(() => Promise.reject(new Error('Refused'))))
+  const move = vi.spyOn(services.tracker, 'moveIssue').mockImplementationOnce(async () => {
+    await answer
+    throw new Error('Refused')
+  })
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
-  const isIn = (column: string) =>
+  const isIn = (column: string): boolean =>
     cardsIn(column).some((card) => within(card).queryByText('Schedule a weekly export') !== null)
   await user.click(screen.getByRole('button', { name: 'Schedule a weekly export' }))
   await user.selectOptions(screen.getByLabelText('Status'), 'In review')
@@ -834,7 +880,7 @@ it('says which projects a person has no issues in', async () => {
   const marc = people.find(({ name }) => name === 'Marc Tremblay')?.id ?? ''
   const projectIds = [one.project.id, other.project.id]
   await open(boardHref('core', { who: [marc], projectIds }), 'Core team board')
-  screen.getByText(/^Marc Tremblay has no open or recently finished issues in these projects\./)
+  screen.getByText(/^Marc Tremblay has no open or recently finished issues in these projects\./u)
 })
 
 it('says when a new issue is not on the board of some people', async () => {
@@ -844,13 +890,13 @@ it('says when a new issue is not on the board of some people', async () => {
   await user.type(form.getByLabelText('Title'), 'Something new')
   await user.selectOptions(form.getByLabelText('Started project'), 'Security audit export')
   await user.click(form.getByRole('button', { name: 'Add issue' }))
-  await screen.findByText(/^Added “Something new”\. This board does not show it/)
+  await screen.findByText(/^Added “Something new”\. This board does not show it/u)
 })
 
 it('keeps each card where it was put, while the one before is saved', async () => {
   const user = await open('#board', 'Core team board')
-  const isIn = (column: string, title: string) =>
-    cardsIn(column).some((card) => within(card).queryByText(title) !== null)
+  const isInReview = (title: string): boolean =>
+    cardsIn('In review').some((card) => within(card).queryByText(title) !== null)
   const [first, second] = ['Schedule a weekly export', 'Compare both copies every night']
   const load = services.tracker.load
   const { answer, finish } = slowAnswer()
@@ -860,7 +906,7 @@ it('keeps each card where it was put, while the one before is saved', async () =
     await answer
     return before
   })
-  const move = async (title: string) => {
+  const move = async (title: string): Promise<void> => {
     await user.click(screen.getByRole('button', { name: title }))
     await user.selectOptions(screen.getByLabelText('Status'), 'In review')
     await user.click(screen.getByRole('button', { name: 'Close' }))
@@ -870,26 +916,28 @@ it('keeps each card where it was put, while the one before is saved', async () =
     expect(late).toHaveBeenCalledOnce()
   })
   const next = slowAnswer()
-  const save = vi.spyOn(services.tracker, 'moveIssue').mockImplementationOnce(() => next.answer)
+  const save = vi
+    .spyOn(services.tracker, 'moveIssue')
+    .mockImplementationOnce(async () => next.answer)
   await move(second)
   finish()
   await waitFor(() => {
     expect(save).toHaveBeenCalledOnce()
   })
-  expect(isIn('In review', first)).toBe(true)
-  expect(isIn('In review', second)).toBe(true)
+  expect(isInReview(first)).toBe(true)
+  expect(isInReview(second)).toBe(true)
   next.finish()
 })
 
 it('undoes the last move, also while it is still being saved', async () => {
   const user = await open('#board', 'Core team board')
-  const move = async (title: string, to: string) => {
+  const move = async (title: string, to: string): Promise<void> => {
     await user.click(screen.getByRole('button', { name: title }))
     await user.selectOptions(screen.getByLabelText('Status'), to)
     await user.click(screen.getByRole('button', { name: 'Close' }))
   }
   await move('Schedule a weekly export', 'In review')
-  await screen.findByText(/^Moved “Schedule a weekly export”/)
+  await screen.findByText(/^Moved “Schedule a weekly export”/u)
   const { answer, finish } = slowAnswer()
   const save = services.tracker.moveIssue
   vi.spyOn(services.tracker, 'moveIssue').mockImplementationOnce(async (key, to) => {
@@ -897,11 +945,11 @@ it('undoes the last move, also while it is still being saved', async () => {
     await save(key, to)
   })
   await move('Compare both copies every night', 'Blocked')
-  screen.getByText(/^Moved “Compare both copies every night” to Blocked/)
+  screen.getByText(/^Moved “Compare both copies every night” to Blocked/u)
   await user.keyboard('{Control>}z{/Control}')
   finish()
   await screen.findByText('Undone.')
-  const statusOf = async (title: string) => {
+  const statusOf = async (title: string): Promise<Status | undefined> => {
     const { issues } = await services.tracker.load()
     const issue = issues.find((one) => one.title === title)
     return issue && currentStatus(issue)
@@ -913,7 +961,9 @@ it('undoes the last move, also while it is still being saved', async () => {
 it('keeps the undo of a move when an earlier change is saved after it', async () => {
   const user = await open('#board', 'Core team board')
   const { answer, finish } = slowAnswer()
-  const update = vi.spyOn(services.tracker, 'updateIssue').mockImplementationOnce(() => answer)
+  const update = vi
+    .spyOn(services.tracker, 'updateIssue')
+    .mockImplementationOnce(async () => answer)
   await user.click(screen.getByRole('button', { name: 'Schedule a weekly export' }))
   await user.type(screen.getByLabelText('Title'), ' again{Tab}')
   await waitFor(() => {
@@ -925,7 +975,7 @@ it('keeps the undo of a move when an earlier change is saved after it', async ()
   await waitFor(() => {
     expect(load).toHaveBeenCalled()
   })
-  screen.getByText(/^Moved “Schedule a weekly export” to In review/)
+  screen.getByText(/^Moved “Schedule a weekly export” to In review/u)
 })
 
 it('looks every minute for what someone else changed', async () => {
@@ -934,14 +984,14 @@ it('looks every minute for what someone else changed', async () => {
   const { issues } = await projectCalled('Security audit export')
   const issue = issues.find(({ title }) => title === 'Schedule a weekly export')
   await services.tracker.updateIssue(issue?.id ?? '', { title: 'Schedule a daily export' })
-  await act(() => vi.advanceTimersByTimeAsync(50_000))
+  await act(async () => vi.advanceTimersByTimeAsync(50_000))
   expect(screen.queryByText('Schedule a daily export')).toBeNull()
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
-  await act(() => vi.advanceTimersByTimeAsync(20_000))
+  await act(async () => vi.advanceTimersByTimeAsync(20_000))
   expect(screen.queryByText('Schedule a daily export')).toBeNull()
   visibility.mockRestore()
-  await act(() => vi.advanceTimersByTimeAsync(40_000))
-  await act(() => vi.advanceTimersByTimeAsync(20_000))
+  await act(async () => vi.advanceTimersByTimeAsync(40_000))
+  await act(async () => vi.advanceTimersByTimeAsync(20_000))
   screen.getByText('Schedule a daily export')
 })
 
@@ -950,11 +1000,11 @@ it('says why an issue to do leaves the board', async () => {
   await services.tracker.updateProject(project.id, { startOn: null })
   const user = await open('#board', 'Core team board')
   const row = screen.getByRole('region', { name: project.title })
-  within(row).getByText(/done, not started yet$/)
-  const [card] = within(row).getAllByRole('listitem')
-  await user.click(within(card ?? row).getByRole('button'))
+  within(row).getByText(/done, not started yet$/u)
+  const [card = row] = within(row).getAllByRole('listitem')
+  await user.click(within(card).getByRole('button'))
   await user.selectOptions(screen.getByLabelText('Status'), 'To do')
-  await screen.findByText(/Its project has not started, so the team board leaves it out\.$/)
+  await screen.findByText(/Its project has not started, so the team board leaves it out\.$/u)
 })
 
 it('keeps a card where someone moves it while it looks for changes', async () => {
@@ -962,10 +1012,11 @@ it('keeps a card where someone moves it while it looks for changes', async () =>
   await open('#board', 'Core team board')
   const { answer, finish } = slowAnswer()
   const old = await services.tracker.load()
-  const load = vi
-    .spyOn(services.tracker, 'load')
-    .mockImplementationOnce(() => answer.then(() => old))
-  await act(() => vi.advanceTimersByTimeAsync(61_000))
+  const load = vi.spyOn(services.tracker, 'load').mockImplementationOnce(async () => {
+    await answer
+    return old
+  })
+  await act(async () => vi.advanceTimersByTimeAsync(61_000))
   expect(load).toHaveBeenCalledOnce()
   const move = vi.spyOn(services.tracker, 'moveIssue').mockReturnValue(slowAnswer().answer)
   fireEvent.click(screen.getByRole('button', { name: 'Schedule a weekly export' }))
@@ -980,11 +1031,17 @@ it('keeps a card where someone moves it while it looks for changes', async () =>
 it('takes a card back when the tracker cannot be reached, and asks before the tab closes', async () => {
   const user = await open('#board', 'Core team board')
   const { answer, finish } = slowAnswer()
-  const refuse = () => Promise.reject(new Error('Offline'))
-  vi.spyOn(services.tracker, 'moveIssue').mockImplementationOnce(() => answer.then(refuse))
+  const refuse = async (): Promise<never> => {
+    throw new Error('Offline')
+  }
+  vi.spyOn(services.tracker, 'moveIssue').mockImplementationOnce(async () => {
+    await answer
+    await refuse()
+  })
   vi.spyOn(services.tracker, 'load').mockImplementation(refuse)
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
-  const canClose = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  const canClose = (): boolean =>
+    globalThis.dispatchEvent(new Event('beforeunload', { cancelable: true }))
   expect(canClose()).toBe(true)
   await user.click(screen.getByRole('button', { name: 'Schedule a weekly export' }))
   const status = screen.getByLabelText<HTMLSelectElement>('Status')
@@ -1019,23 +1076,26 @@ it('has a row with everything to do for a project that someone chose before it s
 it('keeps every choice of someone who taps faster than the link changes', async () => {
   const user = await open('#board', 'Core team board')
   await user.click(listOf('Person'))
-  for (const name of ['Marc Tremblay', 'Tom Becker', 'Wei Chen']) fireEvent.click(checkbox(name))
+  for (const name of ['Marc Tremblay', 'Tom Becker', 'Wei Chen']) {
+    fireEvent.click(checkbox(name))
+  }
   fireEvent.click(checkbox('Marc Tremblay'))
   await waitFor(() => {
-    expect(window.location.hash).toBe('#board-core--person-3--person-4')
+    expect(globalThis.location.hash).toBe('#board-core--person-3--person-4')
   })
   screen.getByRole('button', { name: 'Person Tom Becker +1' })
   // What the link says next counts again.
-  window.location.hash = '#board'
+  globalThis.location.hash = '#board'
   await screen.findByRole('button', { name: 'Person Everyone' })
 })
 
 it('keeps saying that a move failed when a change after it is saved', async () => {
   const user = await open('#board', 'Core team board')
   const { answer, finish } = slowAnswer()
-  vi.spyOn(services.tracker, 'moveIssue').mockImplementationOnce(() =>
-    answer.then(() => Promise.reject(new Error('Refused'))),
-  )
+  vi.spyOn(services.tracker, 'moveIssue').mockImplementationOnce(async () => {
+    await answer
+    throw new Error('Refused')
+  })
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   await user.click(screen.getByRole('button', { name: 'Schedule a weekly export' }))
   await user.selectOptions(screen.getByLabelText('Status'), 'In review')
@@ -1048,8 +1108,10 @@ it('keeps saying that a move failed when a change after it is saved', async () =
 it('shows at once who takes an issue that nobody had', async () => {
   const user = await open('#board-core--person-0', 'Core team board')
   await user.click(screen.getByRole('link', { name: 'See issues without an assignee' }))
-  await screen.findByText(/^An issue you move out of To do here goes to/)
-  const move = vi.spyOn(services.tracker, 'moveIssue').mockImplementation(() => slowAnswer().answer)
+  await screen.findByText(/^An issue you move out of To do here goes to/u)
+  const move = vi
+    .spyOn(services.tracker, 'moveIssue')
+    .mockImplementation(async () => slowAnswer().answer)
   await user.click(screen.getByRole('button', { name: 'Update the help page' }))
   const assignee = screen.getByLabelText<HTMLSelectElement>('Assignee')
   expect(assignee.value).toBe('')
@@ -1067,11 +1129,11 @@ it('keeps a saved move when the tracker could not be read after it', async () =>
   await user.click(screen.getByRole('button', { name: 'Schedule a weekly export' }))
   const status = screen.getByLabelText<HTMLSelectElement>('Status')
   await user.selectOptions(status, 'In review')
-  await screen.findByText(/^Saved, but /)
+  await screen.findByText(/^Saved, but /u)
   // This says that the comment is not sent, and changes nothing in the tracker.
   await write('Add a comment', 'Not yet')
   await user.click(screen.getByRole('button', { name: 'Close' }))
-  await screen.findByText(/is not sent yet/)
+  await screen.findByText(/is not sent yet/u)
   expect(
     cardsIn('In review').some((card) => within(card).queryByText('Schedule a weekly export')),
   ).toBe(true)

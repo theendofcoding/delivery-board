@@ -1,5 +1,6 @@
 /** Whether everyone has a project, nobody has too many, and every project has the time it needs. */
 import {
+  aroundIn,
   busyDays,
   commitmentsOf,
   daysOff,
@@ -11,14 +12,14 @@ import {
 } from './calendar.ts'
 import {
   addDays,
+  type Day,
   daysBetween,
   daysOf,
   isWithin,
   isWorkday,
   latest,
-  WORKDAYS_PER_WEEK,
-  type Day,
   type Span,
+  WORKDAYS_PER_WEEK,
 } from './day.ts'
 import {
   currentStatus,
@@ -27,7 +28,7 @@ import {
   type PlannedProject,
   type WholePlan,
 } from './model.ts'
-import { FORECAST_NEEDS, forecastFinish, progressOn, type Forecast } from './progress.ts'
+import { type Forecast, FORECAST_NEEDS, forecastFinish, progressOn } from './progress.ts'
 import { isInOneOf, projectLimit, timeOffOf, turnsOf } from './team.ts'
 
 /** Fewer free days than this is not worth a conversation. */
@@ -43,7 +44,9 @@ const busySpans = (personId: string, whole: WholePlan): Span[] =>
  */
 export const findGaps = (personId: string, period: Period, whole: WholePlan): Span[] => {
   const { periods, today } = whole
-  if (period.endOn < today) return []
+  if (period.endOn < today) {
+    return []
+  }
   const busy = [
     ...busySpans(personId, whole),
     ...turnsOf(personId, periods),
@@ -51,10 +54,12 @@ export const findGaps = (personId: string, period: Period, whole: WholePlan): Sp
   ]
   const lastDay = latest(period.endOn, addDays(today, MIN_GAP_DAYS - 1))
   const gaps: Span[] = []
+  const days = daysOf({ from: latest(today, period.startOn), to: addDays(lastDay, 1) })
   let from: Day | null = null
-  for (const day of daysOf({ from: latest(today, period.startOn), to: addDays(lastDay, 1) })) {
-    if (day <= lastDay && !isInOneOf(busy, day)) from ??= day
-    else {
+  for (const day of days) {
+    if (day <= lastDay && !isInOneOf(busy, day)) {
+      from ??= day
+    } else {
       if (from !== null && daysBetween(from, day) >= MIN_GAP_DAYS) {
         gaps.push({ from, to: day > lastDay ? period.endOn : addDays(day, -1) })
       }
@@ -86,12 +91,13 @@ export const findOverload = (
   personId: string,
   period: Period,
   whole: WholePlan,
-  { from, to }: Span = { from: period.startOn, to: period.endOn },
+  during?: Span,
 ): Overload | null => {
+  const { from, to } = during ?? { from: period.startOn, to: period.endOn }
   const limit = projectLimit(period.team, personId)
   const spans = busySpans(personId, whole)
   const timeOff = timeOffOf(personId, whole.periods)
-  const projectsOn = (day: Day) => spans.filter((span) => isWithin(day, span)).length
+  const projectsOn = (day: Day): number => spans.filter((span) => isWithin(day, span)).length
   const on = daysOf({ from: latest(whole.today, from), to }).find(
     (day) => isWorkday(day) && !isInOneOf(timeOff, day) && projectsOn(day) > limit,
   )
@@ -105,18 +111,19 @@ export const overloadsOf = (
 ): (Overload & { personId: string })[] => {
   const { project, plan, period } = planned
   const busy = busyDays(planned, whole)
-  if (busy === null || period === null || project.finishedOn !== null) return []
+  if (busy === null || period === null || project.finishedOn !== null) {
+    return []
+  }
   return plan.personIds.flatMap((personId) => {
     const found = findOverload(personId, period, whole, busy)
-    return found ? [{ personId, ...found }] : []
+    return found ? { personId, ...found } : []
   })
 }
 
 /** Whether nobody works on a project on a day: they are off, or support pauses it. */
 const idleOn = (planned: PlannedProject, whole: WholePlan): ((day: Day) => boolean) => {
   const { plan, period } = planned
-  if (period === null) return () => false
-  return pausedOn(planned, plan.personIds, period, whole.periods, commitmentsOf(whole))
+  return period === null ? () => false : pausedOn(planned, plan.personIds, period, aroundIn(whole))
 }
 
 /** Working days after today, up to this one, on which nobody works on a project. */
@@ -138,7 +145,9 @@ export const expectedFinish = (
 ): Forecast => {
   const { today } = whole
   const forecast = forecastFinish(startOn, planned.issues, today)
-  if (forecast.kind !== 'range') return forecast
+  if (forecast.kind !== 'range') {
+    return forecast
+  }
   const isIdle = idleOn(planned, whole)
   const from = addDays(today, 1)
   /** With as many working days as the pace asks for, but not the idle ones. */
@@ -167,14 +176,18 @@ export const finishAsPlanned = (planned: PlannedProject, whole: WholePlan): Day 
   const { project, plan, period, issues } = planned
   const { startOn, dueOn } = project
   const { done, total } = progressOn(issues, whole.today)
-  if (startOn === null || period === null || total === 0) return null
+  if (startOn === null || period === null || total === 0) {
+    return null
+  }
   const isIdle = idleOn(planned, whole)
   const fromDates = dueOn === null ? 0 : workdaysBetween({ from: startOn, to: dueOn }, isIdle)
   const workdays =
     plan.durationWeeks === null
       ? fromDates
       : workdaysIn(plan.durationWeeks, period.team.bufferShare)
-  if (workdays === 0) return null
+  if (workdays === 0) {
+    return null
+  }
   const left = Math.ceil((workdays * (total - done)) / total)
   return finishOn(whole.today, left, isIdle)
 }
@@ -186,9 +199,13 @@ export const finishOf = (planned: PlannedProject, whole: WholePlan): Finish | nu
   const { project, issues } = planned
   const { startOn, finishedOn } = project
   const isActive = startOn !== null && startOn <= whole.today && finishedOn === null
-  if (!isActive || issues.every((issue) => currentStatus(issue) === 'done')) return null
+  if (!isActive || issues.every((issue) => currentStatus(issue) === 'done')) {
+    return null
+  }
   const forecast = expectedFinish(startOn, planned, whole)
-  if (forecast.kind === 'range') return forecast
+  if (forecast.kind === 'range') {
+    return forecast
+  }
   const day = forecast.kind === 'too-early' ? finishAsPlanned(planned, whole) : null
   return day === null ? null : { kind: 'range', earliest: day, latest: day }
 }
@@ -206,13 +223,17 @@ export const addedLately = (
 ): { issues: number; without: Finish } | null => {
   const { startOn } = planned.project
   const now = finishOf(planned, whole)
-  if (startOn === null || now === null) return null
+  if (startOn === null || now === null) {
+    return null
+  }
   const before = latest(addDays(startOn, 1), addDays(whole.today, -FORECAST_NEEDS.days))
-  const isNew = (issue: Issue) => issue.createdOn > before && currentStatus(issue) !== 'done'
+  const isNew = (issue: Issue): boolean =>
+    issue.createdOn > before && currentStatus(issue) !== 'done'
   const others = planned.issues.filter((issue) => !isNew(issue))
   const without = finishOf({ ...planned, issues: others }, whole)
-  if (without === null || isSameFinish(without, now)) return null
-  return { issues: planned.issues.length - others.length, without }
+  return without === null || isSameFinish(without, now)
+    ? null
+    : { issues: planned.issues.length - others.length, without }
 }
 
 /** `expected` is `null` when its end has passed. */
@@ -223,9 +244,15 @@ export const overrunOf = (planned: PlannedProject, whole: WholePlan): Overrun | 
   const { today } = whole
   const { startOn, finishedOn } = planned.project
   const end = plannedEnd(planned, whole)
-  if (end === null || finishedOn !== null) return null
-  if (end < today) return { planned, end, expected: null }
-  if (startOn === null || startOn > today) return null
+  if (end === null || finishedOn !== null) {
+    return null
+  }
+  if (end < today) {
+    return { planned, end, expected: null }
+  }
+  if (startOn === null || startOn > today) {
+    return null
+  }
   const forecast = expectedFinish(startOn, planned, whole)
   return forecast.kind === 'range' && forecast.earliest > end
     ? { planned, end, expected: forecast.earliest }
@@ -236,7 +263,9 @@ export const overrunOf = (planned: PlannedProject, whole: WholePlan): Overrun | 
 export const busyUntil = (planned: PlannedProject, whole: WholePlan): Day | null => {
   const { startOn } = planned.project
   const end = plannedEnd(planned, whole)
-  if (startOn === null || startOn > whole.today) return end
+  if (startOn === null || startOn > whole.today) {
+    return end
+  }
   const forecast = expectedFinish(startOn, planned, whole)
   return forecast.kind === 'range' ? latest(forecast.earliest, end ?? '') : end
 }
@@ -251,7 +280,9 @@ export const fullDuring = (
   whole: WholePlan,
 ): (Span & { isWithSupport: boolean })[] => {
   const { project, period } = planned
-  if (period === null) return []
+  if (period === null) {
+    return []
+  }
   const others = whole.projects.filter((one) => one.project.id !== project.id)
   const busy = busySpans(personId, { ...whole, projects: others })
   const limit = projectLimit(period.team, personId)
@@ -259,19 +290,23 @@ export const fullDuring = (
   const first = latest(whole.today, project.startOn ?? period.startOn)
   const last = latest(first, busyUntil(planned, whole) ?? period.endOn)
   const spans: (Span & { isWithSupport: boolean })[] = []
-  const isGoingOn = (day: Day) => {
+  const isGoingOn = (day: Day): boolean => {
     const { to } = spans.at(-1) ?? {}
     return to !== undefined && daysBetween(to, day) <= MIN_GAP_DAYS
   }
   for (let day = first; day <= last || isGoingOn(day); day = addDays(day, 1)) {
     const projectsOn = busy.filter((span) => isWithin(day, span)).length
-    if (projectsOn + (isInOneOf(turns, day) ? 1 : 0) < limit) continue
+    if (projectsOn + (isInOneOf(turns, day) ? 1 : 0) < limit) {
+      continue
+    }
     const isWithSupport = projectsOn < limit
     const open = spans.at(-1)
     if (open && isGoingOn(day)) {
       open.to = day
       open.isWithSupport ||= isWithSupport
-    } else spans.push({ from: day, to: day, isWithSupport })
+    } else {
+      spans.push({ from: day, to: day, isWithSupport })
+    }
   }
   return spans
 }
@@ -293,14 +328,24 @@ export const shortageOf = (planned: PlannedProject, whole: WholePlan): Shortage 
   const { project, plan, period } = planned
   const { startOn, dueOn, finishedOn } = project
   const needs = plan.durationWeeks
-  if (startOn === null || dueOn === null || needs === null) return null
-  if (finishedOn !== null || period === null || dueOn < whole.today) return null
+  if (
+    startOn === null ||
+    dueOn === null ||
+    needs === null ||
+    finishedOn !== null ||
+    period === null ||
+    dueOn < whole.today
+  ) {
+    return null
+  }
   const isPaused = idleOn(planned, whole)
   const span = { from: startOn, to: dueOn }
   const workdays = workdaysBetween(span, isPaused)
   // Rounded as on screen, so that half a week is half a week.
   const has = Math.round((workdays / WORKDAYS_PER_WEEK) * 10) / 10
-  if (Math.round((needs - has) * 10) / 10 < MIN_SHORT_WEEKS) return null
+  if (Math.round((needs - has) * 10) / 10 < MIN_SHORT_WEEKS) {
+    return null
+  }
   const off = daysOff(span, plan.personIds, whole.periods)
   const paused = workdaysBetween(span, () => false) - workdays
   return { needs, has, isOff: off > 0, isOnSupport: paused > off }
@@ -309,7 +354,9 @@ export const shortageOf = (planned: PlannedProject, whole: WholePlan): Shortage 
 /** The day that a project had this many working days, or `null` without a start or a period. */
 const endAfter = (planned: PlannedProject, whole: WholePlan, workdays: number): Day | null => {
   const { project, period } = planned
-  if (project.startOn === null || period === null) return null
+  if (period === null || project.startOn === null) {
+    return null
+  }
   const isPaused = idleOn(planned, whole)
   return finishOn(project.startOn, workdays, isPaused)
 }
@@ -322,22 +369,29 @@ const endAfter = (planned: PlannedProject, whole: WholePlan, workdays: number): 
 export const endToOffer = (planned: PlannedProject, whole: WholePlan): Day | null => {
   const { project, plan, period } = planned
   const { dueOn } = project
-  if (plan.durationWeeks === null || period === null) return null
-  const end = endAfter(planned, whole, workdaysIn(plan.durationWeeks, period.team.bufferShare))
-  if (end === null || end < whole.today || project.finishedOn !== null || plan.firmOn !== null)
+  if (period === null || plan.durationWeeks === null) {
     return null
+  }
+  const end = endAfter(planned, whole, workdaysIn(plan.durationWeeks, period.team.bufferShare))
+  if (end === null || end < whole.today || project.finishedOn !== null || plan.firmOn !== null) {
+    return null
+  }
   if (project.startOn !== null && project.startOn <= whole.today) {
     const forecast = expectedFinish(project.startOn, planned, whole)
     const isEarlier = dueOn !== null && end < dueOn
     if (forecast.kind === 'range') {
       const finish = isEarlier ? forecast.latest : forecast.earliest
-      if (finish === null || finish > end) return null
+      if (finish === null || finish > end) {
+        return null
+      }
     }
   }
-  if (dueOn === null) return end
+  if (dueOn === null) {
+    return end
+  }
   const between =
     end < dueOn ? { from: addDays(end, 1), to: dueOn } : { from: addDays(dueOn, 1), to: end }
-  return daysOf(between).some(isWorkday) ? end : null
+  return daysOf(between).some((day) => isWorkday(day)) ? end : null
 }
 
 /**
@@ -347,7 +401,9 @@ export const endToOffer = (planned: PlannedProject, whole: WholePlan): Day | nul
  */
 export const endToFill = (planned: PlannedProject, whole: WholePlan): Day | null => {
   const { dueOn, finishedOn } = planned.project
-  if (dueOn !== null || finishedOn !== null) return null
+  if (dueOn !== null || finishedOn !== null) {
+    return null
+  }
   const end = plannedEnd(planned, whole)
   return end !== null && end >= whole.today ? end : null
 }
@@ -355,17 +411,23 @@ export const endToFill = (planned: PlannedProject, whole: WholePlan): Day | null
 /** The first working day of the buffer, or `null` when there is none or nobody knows. */
 export const bufferStartsOn = (planned: PlannedProject, whole: WholePlan): Day | null => {
   const { project, plan, period } = planned
-  if (plan.durationWeeks === null || period === null) return null
+  if (period === null || plan.durationWeeks === null) {
+    return null
+  }
   const workdays = workdaysIn(plan.durationWeeks, 0)
   let left = workdaysIn(plan.durationWeeks, period.team.bufferShare) - workdays
   const start = left > 0 ? endAfter(planned, whole, workdays + 1) : null
-  if (start === null || project.dueOn === null) return start
+  if (start === null || project.dueOn === null) {
+    return start
+  }
   // With more time than it needs, only the last part is the buffer. The rest is not slack.
   const isPaused = idleOn(planned, whole)
   let day = addDays(project.dueOn, 1)
   while (left > 0 && day > start) {
     day = addDays(day, -1)
-    if (isWorkday(day) && !isPaused(day)) left -= 1
+    if (isWorkday(day) && !isPaused(day)) {
+      left -= 1
+    }
   }
   return latest(start, day)
 }
@@ -373,17 +435,23 @@ export const bufferStartsOn = (planned: PlannedProject, whole: WholePlan): Day |
 /** The team's projects from other periods that are still going on in this one, but are planned there. */
 export const runningInto = (period: Period, whole: WholePlan): PlannedProject[] =>
   whole.projects.filter((one) => {
-    if (one.project.finishedOn !== null || one.period === null) return false
-    if (one.period.id === period.id || one.period.teamId !== period.teamId) return false
-    if (one.plan.leftPeriodIds.includes(period.id)) return false
-    // The ones that outlived their period have a list of their own.
-    if (one.period.endOn < whole.today) return false
+    if (
+      one.project.finishedOn !== null ||
+      one.period === null ||
+      one.period.id === period.id ||
+      one.period.teamId !== period.teamId ||
+      one.plan.leftPeriodIds.includes(period.id) ||
+      // The ones that outlived their period have a list of their own.
+      one.period.endOn < whole.today
+    ) {
+      return false
+    }
     const busy = busyDays(one, whole)
     return busy !== null && busy.from <= period.endOn && busy.to >= period.startOn
   })
 
 /** Only while its period lasts. After that, the project has to move to another one anyway. */
-export const endsAfterPeriod = ({ project, period }: PlannedProject, today: Day): boolean =>
+export const isDueAfterPeriod = ({ project, period }: PlannedProject, today: Day): boolean =>
   project.finishedOn === null &&
   project.dueOn !== null &&
   period !== null &&

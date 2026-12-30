@@ -5,14 +5,16 @@ import { createSampleServices } from './adapters/sample/services.ts'
 import './style.css'
 import { App } from './ui/App.tsx'
 
-const root = document.getElementById('app')
-if (!root) throw new Error('Missing #app element')
+const root = document.querySelector('#app')
+if (!root) {
+  throw new Error('Missing #app element')
+}
 
 /** Only `npm run dev` and `npm start` have the part that asks GitHub. */
 const hasServer = import.meta.env.DEV || import.meta.env.MODE === 'server'
 /** Built with `--mode demo`: the copy on the website of the book, which has a page about this tool. */
 const isWebsiteDemo = import.meta.env.MODE === 'demo'
-const isGithub = hasServer && !new URLSearchParams(window.location.search).has('sample')
+const isGithub = hasServer && !new URLSearchParams(globalThis.location.search).has('sample')
 
 createRoot(root).render(
   <StrictMode>

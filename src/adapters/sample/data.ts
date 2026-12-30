@@ -1,17 +1,17 @@
 /** A fictional company with two teams. Dates follow today, so the demo is always mid-period. */
-import { addDays, isWorkday, type Day } from '../../core/day.ts'
+import { addDays, type Day, isWorkday, type Span } from '../../core/day.ts'
 import {
-  plain,
   type Comment,
+  type Issue,
+  type Member,
+  type Person,
+  plain,
   type Project,
   type ProjectPlan,
-  type Member,
-  type StoredPeriod,
-  type Person,
   type Source,
   type Status,
+  type StoredPeriod,
   type Team,
-  type Issue,
 } from '../../core/model.ts'
 import { DEFAULT_SETTINGS, defaultMember } from '../../core/team.ts'
 
@@ -66,14 +66,16 @@ export const SOURCES: Source[] = ['web-app', 'mobile-app', 'website', 'data-plat
 
 export const sourceIdOf = (id: string): string => id.slice(0, id.lastIndexOf('-'))
 /** The id of a project or an issue, and what people see. */
-export const namesFor = (sourceId: string, number: number) => ({
+export const namesFor = (sourceId: string, number: number): { id: string; key: string } => ({
   id: `${sourceId}-${number}`,
   key: `${sourceId}#${number}`,
 })
 
 const personId = (index: number): string => {
   const person = PEOPLE[index]
-  if (!person) throw new Error(`The sample data has no person ${index}`)
+  if (!person) {
+    throw new Error(`The sample data has no person ${index}`)
+  }
   return person.id
 }
 
@@ -462,7 +464,10 @@ export const createSampleData = (today: Day): SampleData => {
     const found = day(offset)
     return isWorkday(found) ? found : workday(offset - 1)
   }
-  const span = (from: number, to: number) => ({ from: day(from), to: day(to) })
+  const span = (from: number, to: number): Span => ({
+    from: day(from),
+    to: day(to),
+  })
   /** Leo has just joined: one project at a time, and no support yet. */
   const coreTeam = [
     member(0),
@@ -566,10 +571,10 @@ export const createSampleData = (today: Day): SampleData => {
     data.plans.push({
       projectId,
       periodId: sample.period,
-      personIds: (sample.on ?? []).map(personId),
+      personIds: (sample.on ?? []).map((index) => personId(index)),
       rank: data.plans.length + 1,
       durationWeeks: sample.duration,
-      firmOn: sample.isFirm && sample.due !== null ? workday(sample.due) : null,
+      firmOn: sample.isFirm === true && sample.due !== null ? workday(sample.due) : null,
       firstDueOn: null,
       leftPeriodIds: [],
       suggested: null,

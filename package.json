@@ -5,9 +5,6 @@
   "description": "A small planning and progress tool that sits on top of an issue tracker.",
   "license": "MIT",
   "type": "module",
-  "engines": {
-    "node": ">=22.22.2"
-  },
   "scripts": {
     "build": "npm run check && vite build",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run knip && npm run test",
@@ -19,6 +16,14 @@
     "start": "vite build --mode server --outDir dist/server && node src/serve.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
+  },
+  "overrides": {
+    "@types/eslint-plugin-jsx-a11y": {
+      "eslint": "$eslint"
+    },
+    "eslint-plugin-jsx-a11y": {
+      "eslint": "$eslint"
+    }
   },
   "dependencies": {
     "@tiptap/extension-code": "3.35.3",
@@ -46,12 +51,22 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "@vitest/eslint-plugin": "1.6.28",
     "eslint": "10.17.0",
     "eslint-config-prettier": "10.2.0",
+    "eslint-import-resolver-typescript": "4.4.6",
+    "eslint-plugin-import-x": "4.20.4",
+    "eslint-plugin-jsdoc": "65.9.3",
     "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-package-json": "1.15.1",
+    "eslint-plugin-prefer-arrow-functions": "3.10.2",
     "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-regexp": "3.3.3",
+    "eslint-plugin-tsdoc": "0.5.4",
+    "eslint-plugin-unicorn": "81.0.2",
     "happy-dom": "21.0.4",
     "jiti": "2.7.0",
+    "jsonc-eslint-parser": "3.3.2",
     "knip": "6.56.2",
     "prettier": "3.10.3",
     "typescript": "6.0.3",
@@ -60,12 +75,7 @@
     "vite-plugin-singlefile": "2.3.4",
     "vitest": "5.1.2"
   },
-  "overrides": {
-    "@types/eslint-plugin-jsx-a11y": {
-      "eslint": "$eslint"
-    },
-    "eslint-plugin-jsx-a11y": {
-      "eslint": "$eslint"
-    }
+  "engines": {
+    "node": ">=22.22.2"
   }
 }

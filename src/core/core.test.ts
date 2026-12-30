@@ -2,25 +2,25 @@ import { describe, expect, it } from 'vitest'
 import { daysWaiting, hasRow, isRecent, issuesOnBoard } from './board.ts'
 import {
   addDays,
-  daysBetween,
+  type Day,
   dayOf,
+  daysBetween,
   daysOf,
   formatDay,
   formatMoment,
   isWorkday,
-  type Day,
 } from './day.ts'
 import {
   defaultPlan,
+  type Issue,
+  type PlannedProject,
   type Project,
   type ProjectPlan,
-  type PlannedProject,
   type Status,
-  type Issue,
 } from './model.ts'
-import { byPriority, projectState, lastRank, moveDates, rankAt } from './planning.ts'
+import { byPriority, lastRank, moveDates, projectState, rankAt } from './planning.ts'
 import { forecastFinish, progressHistory, progressOn } from './progress.ts'
-import { healthOf, signalsFor } from './signals.ts'
+import { type Health, healthOf, type Signal, signalsFor } from './signals.ts'
 
 const TODAY = '2026-03-31'
 const ago = (days: number): Day => addDays(TODAY, -days)
@@ -64,7 +64,7 @@ describe('days', () => {
   it('knows a weekend', () => {
     // March 2, 2026 is a Monday.
     const week = daysOf({ from: '2026-03-02', to: '2026-03-08' })
-    expect(week.filter(isWorkday)).toEqual(week.slice(0, 5))
+    expect(week.filter(isWorkday)).toStrictEqual(week.slice(0, 5))
   })
 
   it('uses the local date', () => {
@@ -79,25 +79,29 @@ describe('formatting a day', () => {
   })
 
   it('adds the time of a moment, where the viewer is', () => {
-    const at = (year: number) => formatMoment(new Date(year, 2, 5, 14, 5).toISOString(), TODAY)
-    expect(at(2026)).toMatch(/^Mar 5, 2:05\sPM$/)
-    expect(at(2025)).toMatch(/^Mar 5, 2025, 2:05\sPM$/)
+    const at = (year: number): string =>
+      formatMoment(new Date(year, 2, 5, 14, 5).toISOString(), TODAY)
+    expect(at(2026)).toMatch(/^Mar 5, 2:05\sPM$/u)
+    expect(at(2025)).toMatch(/^Mar 5, 2025, 2:05\sPM$/u)
   })
 })
 
 describe('planning', () => {
   it('empties the other date when one passes it', () => {
     const dates = { startOn: '2026-03-01', dueOn: '2026-03-11' }
-    expect(moveDates(dates, { startOn: '2026-03-11' })).toEqual({ ...dates, startOn: '2026-03-11' })
-    expect(moveDates(dates, { startOn: '2026-04-01' })).toEqual({
+    expect(moveDates(dates, { startOn: '2026-03-11' })).toStrictEqual({
+      ...dates,
+      startOn: '2026-03-11',
+    })
+    expect(moveDates(dates, { startOn: '2026-04-01' })).toStrictEqual({
       startOn: '2026-04-01',
       dueOn: null,
     })
-    expect(moveDates(dates, { dueOn: '2026-02-11' })).toEqual({
+    expect(moveDates(dates, { dueOn: '2026-02-11' })).toStrictEqual({
       startOn: null,
       dueOn: '2026-02-11',
     })
-    expect(moveDates(dates, { dueOn: null })).toEqual({ ...dates, dueOn: null })
+    expect(moveDates(dates, { dueOn: null })).toStrictEqual({ ...dates, dueOn: null })
   })
 
   it('only calls a project finished when a person said so', () => {
@@ -117,7 +121,7 @@ describe('priority', () => {
     }))
 
   it('puts the lowest rank first, and a new project last', () => {
-    expect(byPriority(ranked(3, 1, 2)).map(({ plan }) => plan.rank)).toEqual([1, 2, 3])
+    expect(byPriority(ranked(3, 1, 2)).map(({ plan }) => plan.rank)).toStrictEqual([1, 2, 3])
     const plans = ranked(3, 1, 2).map(({ plan }) => plan)
     expect(lastRank(plans, 'p')).toBe(4)
     expect(lastRank(plans, 'other')).toBe(1)
@@ -150,8 +154,8 @@ describe('progress', () => {
       ]),
       issue(ago(5)),
     ]
-    expect(progressOn(issues, ago(8))).toEqual({ done: 1, total: 1 })
-    expect(progressOn(issues, TODAY)).toEqual({ done: 0, total: 2 })
+    expect(progressOn(issues, ago(8))).toStrictEqual({ done: 1, total: 1 })
+    expect(progressOn(issues, TODAY)).toStrictEqual({ done: 0, total: 2 })
   })
 
   it('stops the history on the day the project finished', () => {
@@ -174,7 +178,7 @@ describe('forecast', () => {
 
   it('gives a range from the overall and the recent pace', () => {
     // 4 in 28 days overall, 3 of them in the last 14 days, 3 left.
-    expect(forecastFinish(ago(28), doneIssues([20, 10, 5, 2], 3), TODAY)).toEqual({
+    expect(forecastFinish(ago(28), doneIssues([20, 10, 5, 2], 3), TODAY)).toStrictEqual({
       kind: 'range',
       earliest: addDays(TODAY, 14),
       latest: addDays(TODAY, 21),
@@ -190,7 +194,7 @@ describe('forecast', () => {
   })
 
   it('is ready today when nothing is left', () => {
-    expect(forecastFinish(ago(28), doneIssues([20, 20, 20], 0), TODAY)).toEqual({
+    expect(forecastFinish(ago(28), doneIssues([20, 20, 20], 0), TODAY)).toStrictEqual({
       kind: 'range',
       earliest: TODAY,
       latest: TODAY,
@@ -198,7 +202,7 @@ describe('forecast', () => {
   })
 
   it('has no pace when every issue was finished before the start', () => {
-    expect(forecastFinish(ago(14), doneIssues([20, 20, 20], 1), TODAY)).toEqual({
+    expect(forecastFinish(ago(14), doneIssues([20, 20, 20], 1), TODAY)).toStrictEqual({
       kind: 'no-pace',
     })
   })
@@ -212,7 +216,11 @@ describe('forecast', () => {
 })
 
 describe('signals', () => {
-  const kinds = (subject: Project, issues: Issue[], plan: Partial<ProjectPlan> = {}) =>
+  const kinds = (
+    subject: Project,
+    issues: Issue[],
+    plan: Partial<ProjectPlan> = {},
+  ): Signal['kind'][] =>
     signalsFor(
       {
         project: subject,
@@ -225,15 +233,16 @@ describe('signals', () => {
 
   it('separates likely late from at risk', () => {
     const issues = doneIssues([20, 10, 5, 2], 3)
-    const due = (days: number) => project({ startOn: ago(28), dueOn: addDays(TODAY, days) })
-    expect(kinds(due(13), issues)).toEqual(['likely-late'])
-    expect(kinds(due(14), issues)).toEqual(['date-at-risk'])
-    expect(kinds(due(21), issues)).toEqual([])
+    const due = (days: number): Project =>
+      project({ startOn: ago(28), dueOn: addDays(TODAY, days) })
+    expect(kinds(due(13), issues)).toStrictEqual(['likely-late'])
+    expect(kinds(due(14), issues)).toStrictEqual(['date-at-risk'])
+    expect(kinds(due(21), issues)).toStrictEqual([])
   })
 
   it('is at risk when nothing finished in the last 14 days', () => {
     const due = project({ startOn: ago(28), dueOn: addDays(TODAY, 90) })
-    expect(kinds(due, doneIssues([20, 20, 20], 3))).toEqual(['date-at-risk', 'stalled'])
+    expect(kinds(due, doneIssues([20, 20, 20], 3))).toStrictEqual(['date-at-risk', 'stalled'])
   })
 
   it('is late once the end date has passed, even without a forecast', () => {
@@ -242,12 +251,13 @@ describe('signals', () => {
   })
 
   it('is only on track when the pace says so', () => {
-    const health = (subject: Project, issues: Issue[]) =>
+    const health = (subject: Project, issues: Issue[]): Health =>
       healthOf(
         { project: subject, plan: defaultPlan(subject.id), period: null, issues },
         { projects: [], periods: [], today: TODAY },
       )
-    const due = (days: number) => project({ startOn: ago(28), dueOn: addDays(TODAY, days) })
+    const due = (days: number): Project =>
+      project({ startOn: ago(28), dueOn: addDays(TODAY, days) })
     const issues = doneIssues([20, 10, 5, 2], 3)
     expect(health(due(21), issues)).toBe('on-track')
     expect(health(due(13), issues)).toBe('late')
@@ -264,20 +274,20 @@ describe('signals', () => {
   })
 
   it('notices a slow start, before there is a pace', () => {
-    const due = (started: number, days: number) =>
+    const due = (started: number, days: number): Project =>
       project({ startOn: ago(started), dueOn: addDays(TODAY, days) })
     const oneOfTen = doneIssues([5], 9)
-    expect(kinds(due(13, 27), oneOfTen)).toEqual([])
-    expect(kinds(due(14, 26), oneOfTen)).toEqual(['slow-start'])
+    expect(kinds(due(13, 27), oneOfTen)).toStrictEqual([])
+    expect(kinds(due(14, 26), oneOfTen)).toStrictEqual(['slow-start'])
     // Half of a short one is enough to tell.
-    expect(kinds(due(6, 5), oneOfTen)).toEqual(['slow-start'])
+    expect(kinds(due(6, 5), oneOfTen)).toStrictEqual(['slow-start'])
     // One of two is ahead of an even pace.
-    expect(kinds(due(14, 26), doneIssues([5], 1))).toEqual([])
+    expect(kinds(due(14, 26), doneIssues([5], 1))).toStrictEqual([])
   })
 
   it('notices 7 quiet days', () => {
-    expect(kinds(project(), [issue(ago(20), [[ago(6), 'in-progress']])])).toEqual([])
-    expect(kinds(project(), [issue(ago(20), [[ago(7), 'in-progress']])])).toEqual(['stalled'])
+    expect(kinds(project(), [issue(ago(20), [[ago(6), 'in-progress']])])).toStrictEqual([])
+    expect(kinds(project(), [issue(ago(20), [[ago(7), 'in-progress']])])).toStrictEqual(['stalled'])
   })
 
   it('ignores a move that was undone the same day', () => {
@@ -286,27 +296,27 @@ describe('signals', () => {
       [ago(1), 'done'],
       [ago(1), 'in-progress'],
     ]
-    expect(kinds(project(), [issue(ago(20), changes)])).toEqual(['stalled'])
+    expect(kinds(project(), [issue(ago(20), changes)])).toStrictEqual(['stalled'])
   })
 
   it('notices scope growing by 20%, but only when the date is firm', () => {
     const start = Array.from({ length: 5 }, () => issue(ago(20)))
     const firmOn = TODAY
-    expect(kinds(project(), [...start, issue(ago(1))], { firmOn })).toEqual(['scope-grew'])
-    expect(kinds(project(), [...start, ...start, issue(ago(1))], { firmOn })).toEqual([])
-    expect(kinds(project(), [...start, issue(ago(1))])).toEqual([])
+    expect(kinds(project(), [...start, issue(ago(1))], { firmOn })).toStrictEqual(['scope-grew'])
+    expect(kinds(project(), [...start, ...start, issue(ago(1))], { firmOn })).toStrictEqual([])
+    expect(kinds(project(), [...start, issue(ago(1))])).toStrictEqual([])
   })
 
   it('measures scope from the day after the start, so the first day is free', () => {
     const issues = [issue(ago(20)), issue(ago(19)), issue(ago(19))]
-    expect(kinds(project(), issues, { firmOn: TODAY })).toEqual(['stalled'])
+    expect(kinds(project(), issues, { firmOn: TODAY })).toStrictEqual(['stalled'])
   })
 
   it('says nothing about finished or upcoming projects', () => {
     const blocked = [issue(ago(20), [[ago(1), 'blocked']])]
-    expect(kinds(project(), blocked)).toEqual(['blocked'])
-    expect(kinds(project({ finishedOn: TODAY }), blocked)).toEqual([])
-    expect(kinds(project({ startOn: addDays(TODAY, 3) }), blocked)).toEqual([])
+    expect(kinds(project(), blocked)).toStrictEqual(['blocked'])
+    expect(kinds(project({ finishedOn: TODAY }), blocked)).toStrictEqual([])
+    expect(kinds(project({ startOn: addDays(TODAY, 3) }), blocked)).toStrictEqual([])
   })
 })
 
@@ -317,17 +327,17 @@ describe('board', () => {
       issue(ago(9), [[ago(1), 'in-progress']]),
       issue(ago(9), [[ago(1), 'done']]),
     ]
-    const shown = (subject: Project) =>
+    const shown = (subject: Project): Issue[] =>
       issuesOnBoard({ project: subject, plan: defaultPlan('E-1'), period: null, issues }, TODAY)
-    expect(shown(project())).toEqual(issues)
+    expect(shown(project())).toStrictEqual(issues)
     const withoutTodo = issues.slice(1)
-    expect(shown(project({ startOn: addDays(TODAY, 9) }))).toEqual(withoutTodo)
-    expect(shown(project({ finishedOn: TODAY }))).toEqual(withoutTodo)
+    expect(shown(project({ startOn: addDays(TODAY, 9) }))).toStrictEqual(withoutTodo)
+    expect(shown(project({ finishedOn: TODAY }))).toStrictEqual(withoutTodo)
   })
 
   it('shows what one person is asked to do in a project that starts later', () => {
     const own = { ...issue(ago(9)), assigneeId: 'ana' }
-    const shown = (subject: Project, ...personIds: string[]) =>
+    const shown = (subject: Project, ...personIds: string[]): Issue[] =>
       issuesOnBoard(
         {
           project: subject,
@@ -339,11 +349,11 @@ describe('board', () => {
         { personIds },
       )
     const later = project({ startOn: addDays(TODAY, 9) })
-    expect(shown(later, 'ana')).toEqual([own])
-    expect(shown(later, 'tom')).toEqual([])
-    expect(shown(later, 'tom', 'ana')).toEqual([own])
-    expect(shown(later)).toEqual([])
-    expect(shown(project({ finishedOn: TODAY }), 'ana')).toEqual([])
+    expect(shown(later, 'ana')).toStrictEqual([own])
+    expect(shown(later, 'tom')).toStrictEqual([])
+    expect(shown(later, 'tom', 'ana')).toStrictEqual([own])
+    expect(shown(later)).toStrictEqual([])
+    expect(shown(project({ finishedOn: TODAY }), 'ana')).toStrictEqual([])
   })
 
   it('drops finished issues after 14 days, and keeps the others', () => {
@@ -361,32 +371,32 @@ describe('board', () => {
 describe('rows of the board', () => {
   const todo = issue(ago(9))
   const done = issue(ago(9), [[ago(2), 'done']])
-  const rowOf = (
+  const hasRowWith = (
     issues: Issue[],
-    { isForEveryone = true, hidesDone = false, startOn = ago(9), shown = issues } = {},
-  ) =>
+    { isForEveryone = true, isDoneHidden = false, startOn = ago(9), shown = issues } = {},
+  ): boolean =>
     hasRow(
       { project: project({ startOn }), plan: defaultPlan('E-1'), period: null, issues },
       shown,
       TODAY,
-      { isForEveryone, hidesDone },
+      { isForEveryone, isDoneHidden },
     )
 
   it('has one with something to show, and an active project always, on the board of everyone', () => {
-    expect(rowOf([todo])).toBe(true)
-    expect(rowOf([])).toBe(true)
-    expect(rowOf([], { isForEveryone: false })).toBe(false)
-    expect(rowOf([], { startOn: addDays(TODAY, 3) })).toBe(false)
-    expect(rowOf([done], { startOn: addDays(TODAY, 3) })).toBe(true)
+    expect(hasRowWith([todo])).toBe(true)
+    expect(hasRowWith([])).toBe(true)
+    expect(hasRowWith([], { isForEveryone: false })).toBe(false)
+    expect(hasRowWith([], { startOn: addDays(TODAY, 3) })).toBe(false)
+    expect(hasRowWith([done], { startOn: addDays(TODAY, 3) })).toBe(true)
   })
 
   it('has none with only hidden issues', () => {
-    expect(rowOf([done], { hidesDone: true })).toBe(false)
-    expect(rowOf([done, todo], { hidesDone: true })).toBe(true)
+    expect(hasRowWith([done], { isDoneHidden: true })).toBe(false)
+    expect(hasRowWith([done, todo], { isDoneHidden: true })).toBe(true)
     // Someone who has finished their part of it.
-    const options = { hidesDone: true, shown: [done] }
-    expect(rowOf([done, todo], { ...options, isForEveryone: false })).toBe(false)
+    const options = { isDoneHidden: true, shown: [done] }
+    expect(hasRowWith([done, todo], { ...options, isForEveryone: false })).toBe(false)
     // Its issues to do are for nobody to forget.
-    expect(rowOf([done, todo], options)).toBe(true)
+    expect(hasRowWith([done, todo], options)).toBe(true)
   })
 })

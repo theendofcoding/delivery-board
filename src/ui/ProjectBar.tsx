@@ -1,7 +1,7 @@
 /** A project on the timeline, in both groupings of the plan. */
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { type CSSProperties, type ReactElement, useEffect, useRef } from 'react'
 import { busyDays } from '../core/calendar.ts'
-import { addDays, daysBetween, earliest, type Day, type Span } from '../core/day.ts'
+import { addDays, type Day, daysBetween, earliest, type Span } from '../core/day.ts'
 import type { Period, PlannedProject } from '../core/model.ts'
 import { placeToDragFrom, workdaysMoved } from '../core/moving.ts'
 import { progressOn, progressShare } from '../core/progress.ts'
@@ -10,6 +10,7 @@ import { bufferStartsOn, overloadsOf } from '../core/staffing.ts'
 import { timeOffOf } from '../core/team.ts'
 import { waitsFor } from '../core/waiting.ts'
 import {
+  listOf,
   peopleText,
   planText,
   plural,
@@ -17,12 +18,11 @@ import {
   signalText,
   spanText,
   startedText,
-  listOf,
 } from './parts.tsx'
 import { pauseTexts, shortTexts, waitTexts } from './planChanges.ts'
-import { projectHref, focusNext } from './route.ts'
+import { focusNext, projectHref } from './route.ts'
 import { positionIn, spanIn } from './timeline.tsx'
-import { barId, type BarDrag, type Draft, type Row } from './useBarDrag.ts'
+import { type BarDrag, barId, type Draft, type Row } from './useBarDrag.ts'
 import type { Workspace } from './useWorkspace.ts'
 
 /**
@@ -45,10 +45,17 @@ export const placeOf = (
       : null
   }
   // Without a start, it keeps nobody busy, so it only shows in its own period.
-  if (planned.period?.id !== period.id) return null
-  if (project.finishedOn !== null || period.endOn < workspace.today) return null
+  if (
+    planned.period?.id !== period.id ||
+    project.finishedOn !== null ||
+    period.endOn < workspace.today
+  ) {
+    return null
+  }
   const loose = placeToDragFrom(planned, workspace)
-  if (loose) return { ...loose, kind: 'loose' }
+  if (loose) {
+    return { ...loose, kind: 'loose' }
+  }
   return planned.plan.durationWeeks === null && project.startOn === null
     ? { from: period.startOn, to: period.endOn, kind: 'unknown' }
     : null
@@ -65,12 +72,12 @@ const Filling = ({
   span: Span
   period: Period
   workspace: Workspace
-}) => {
+}): ReactElement => {
   const { project, issues } = planned
   const from = positionIn(period, span.from)
   const to = positionIn(period, addDays(span.to, 1))
   /** Percent of the visible bar, up to the start of a day. */
-  const within = (day: Day) =>
+  const within = (day: Day): number =>
     Math.min(Math.max(((positionIn(period, day) - from) / (to - from)) * 100, 0), 100)
   const length = daysBetween(span.from, span.to) + 1
   const share = progressShare(progressOn(issues, workspace.today))
@@ -126,8 +133,9 @@ export const barText = (
   ].join(' · ')
 }
 
+type HowToMove = { drag: string; keys: string }
 /** How to move a bar. One without a start has no edges yet. */
-const howToMove = (isLoose: boolean, isByPerson: boolean): { drag: string; keys: string } => ({
+const howToMove = (isLoose: boolean, isByPerson: boolean): HowToMove => ({
   drag: [
     isLoose ? 'Drag to plan it' : 'Drag to move it',
     isByPerson ? ' or give it to someone' : '',
@@ -154,8 +162,8 @@ export const BarTip = ({
   period: Period
   top: string
   /** How to move it, with a mouse and with the keys, for one that can move. */
-  move?: ReturnType<typeof howToMove> | false
-}) => {
+  move?: HowToMove | undefined
+}): ReactElement => {
   const left = positionIn(period, from)
   return (
     // Moves left as it nears the right edge of the timeline, so that it stays inside.
@@ -191,7 +199,7 @@ export const ProjectBar = ({
   /** From the top of the track. */
   top: string
   hasTitle: boolean
-}) => {
+}): ReactElement => {
   const { project } = planned
   const { kind } = place
   const { draft } = drag
@@ -270,26 +278,29 @@ export const ProjectBar = ({
         title={row === undefined ? project.title : barText(planned, period, row, workspace)}
         about={`${sentence(about)}${waits}${why}`}
         from={place.from}
-        move={canMove && howToMove(kind === 'loose', row !== undefined)}
+        move={canMove ? howToMove(kind === 'loose', row !== undefined) : undefined}
         {...{ period, top }}
       />
     </>
   )
 }
 
+const workdaysText = (days: number): string =>
+  `${plural(Math.abs(days), 'working day')} ${days > 0 ? 'later' : 'earlier'}`
+
 const movedText = (before: Draft['planned'], place: Place, draft: Draft): string => {
-  if (place.kind === 'loose') return ''
+  if (place.kind === 'loose') {
+    return ''
+  }
   const start = workdaysMoved(place.from, draft.shown.from)
   const { dueOn } = before.project
   const isEndSame = dueOn !== null && dueOn === draft.to.dueOn
   const end = isEndSame ? 0 : workdaysMoved(dueOn ?? place.to, draft.shown.to)
-  const text = (days: number) =>
-    `${plural(Math.abs(days), 'working day')} ${days > 0 ? 'later' : 'earlier'}`
   const isFirm = before.plan.firmOn !== null && draft.to.dueOn !== before.project.dueOn
   return [
     ...(start === end
-      ? [start !== 0 && text(start)]
-      : [start !== 0 && `starts ${text(start)}`, end !== 0 && `ends ${text(end)}`]),
+      ? [start !== 0 && workdaysText(start)]
+      : [start !== 0 && `starts ${workdaysText(start)}`, end !== 0 && `ends ${workdaysText(end)}`]),
     isFirm && 'and its end is firm',
   ]
     .filter((one) => one !== false)
@@ -305,7 +316,7 @@ export const draftText = (
 ): { text: string; warning: string } => {
   const { nameOf, today, projects, periods } = workspace
   const { personIds, startOn, dueOn } = draft.to
-  const isPeopleSame = personIds.join() === before.plan.personIds.join()
+  const isPeopleSame = personIds.join(',') === before.plan.personIds.join(',')
   const { period, project } = draft.planned
   const isOwnerLeftOut = project.ownerId !== null && !personIds.includes(project.ownerId)
   const owner = isOwnerLeftOut ? `, owned by ${nameOf(project.ownerId ?? '')}` : ''
@@ -317,7 +328,7 @@ export const draftText = (
   const overloaded = overloadsOf(draft.planned, whole)
     .filter((one) =>
       already.every(
-        ({ personId, projects }) => personId !== one.personId || projects < one.projects,
+        ({ personId, projects: count }) => personId !== one.personId || count < one.projects,
       ),
     )
     .map((one) => `${nameOf(one.personId)} would have ${one.projects} projects at once`)
@@ -365,14 +376,16 @@ export const DraftBar = ({
   workspace: Workspace
   top: string
   hasTitle: boolean
-}) => {
+}): ReactElement => {
   const { shown, planned } = draft
   const { text, warning } = draftText(before, place, draft, workspace)
   const left = positionIn(period, shown.from)
   const labelRef = useRef<HTMLSpanElement>(null)
   // With the keys, it can go to a row that is not on screen.
   useEffect(() => {
-    if (!draft.isKeyboard) return
+    if (!draft.isKeyboard) {
+      return
+    }
     labelRef.current?.closest('.time-row')?.scrollIntoView({ block: 'nearest' })
     labelRef.current?.scrollIntoView({ block: 'nearest' })
   }, [draft])

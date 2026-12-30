@@ -1,27 +1,38 @@
 // @vitest-environment happy-dom
 /** Writes and reads the texts of an issue. */
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, createEvent, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { UserEvent } from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import type { Issue } from '../core/model.ts'
 import { issueHref } from './route.ts'
-import { open, services, setUp, slowAnswer, write } from './testing.tsx'
+import { firstOf, open, services, setUp, slowAnswer, write } from './testing.tsx'
 
 setUp()
 
 const issueCalled = async (title: string): Promise<Issue> => {
   const found = (await services.tracker.load()).issues.find((one) => one.title === title)
-  if (!found) throw new Error(`No issue called ${title}`)
+  if (!found) {
+    throw new Error(`No issue called ${title}`)
+  }
   return found
 }
+
+type OpenIssue<Saved> = {
+  user: UserEvent
+  /** What the tracker has now. */
+  saved: () => Promise<Saved>
+  id: string
+}
+
 /** Opens the issue on its own page, with this description. */
-const openWith = async (description: string) => {
+const openWith = async (description: string): Promise<OpenIssue<string>> => {
   const { id, title } = await issueCalled('Suggest a spelling')
   await services.tracker.updateIssue(id, { description })
   const user = await open(issueHref(id), title)
-  const saved = async () => (await issueCalled(title)).description
+  const saved = async (): Promise<string> => (await issueCalled(title)).description
   return { user, saved, id }
 }
-const imageFile = () => new File(['image'], 'New screen.png', { type: 'image/png' })
+const imageFile = (): File => new File(['image'], 'New screen.png', { type: 'image/png' })
 
 it('shows a description with its formatting, and links that open in another tab', async () => {
   await openWith(
@@ -40,7 +51,7 @@ it('never runs what is in a text', async () => {
     '<img src=x onerror="alert(1)"><script>alert(1)</script>\n\n[a](javascript:alert(1))',
   )
   const text = document.querySelector('.formatted')
-  expect(text?.innerHTML).not.toMatch(/onerror=|<script|href=/)
+  expect(text?.getHTML()).not.toMatch(/onerror=|<script|href=/u)
 })
 
 it('checks an item of a checklist without opening the editor', async () => {
@@ -112,7 +123,8 @@ it('sends the images that someone pastes, with their addresses in the text', asy
     expect(add).toHaveBeenCalledOnce()
   })
   const [, text, images = []] = add.mock.calls[0] ?? []
-  expect(images).toEqual([{ address: expect.stringMatching(/^blob:/) as string, file }])
+  const address: unknown = expect.stringMatching(/^blob:/u)
+  expect(images).toStrictEqual([{ address, file }])
   expect(text).toBe(`Look:\n\n![New screen](${images[0]?.address ?? ''})`)
 })
 
@@ -134,7 +146,7 @@ it('sends a comment once, also with two clicks', async () => {
 it('says on which day and at what time an issue was added', async () => {
   const { id, title } = await issueCalled('Remove personal data from exports')
   await open(issueHref(id), title)
-  expect(screen.getByText(/^Added/).textContent).toMatch(/^Added \w+ \d+, 9:30\sAM$/)
+  expect(screen.getByText(/^Added/u).textContent).toMatch(/^Added \w+ \d+, 9:30\sAM$/u)
 })
 
 it('changes only the comments of the person who uses it', async () => {
@@ -154,7 +166,7 @@ it('changes only the comments of the person who uses it', async () => {
 
 it('adds an issue with a description, and keeps the text when only that fails', async () => {
   const user = await open('#board-core', 'Core team board')
-  const add = async (title: string) => {
+  const add = async (title: string): Promise<void> => {
     await user.click(screen.getByRole('button', { name: 'Add issue' }))
     const form = within(screen.getByRole('dialog'))
     await user.type(form.getByLabelText('Title'), title)
@@ -163,13 +175,13 @@ it('adds an issue with a description, and keeps the text when only that fails', 
     await user.click(form.getByRole('button', { name: 'Add issue' }))
   }
   await add('First')
-  await screen.findByText(/^Added “First”\./)
+  await screen.findByText(/^Added “First”\./u)
   expect((await issueCalled('First')).description).toBe('With **details**')
 
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   vi.spyOn(services.tracker, 'updateIssue').mockRejectedValueOnce(new Error('Offline'))
   await add('Second')
-  await screen.findByText(/^Added “Second”\. Its description could not be saved\./)
+  await screen.findByText(/^Added “Second”\. Its description could not be saved\./u)
   await user.click(screen.getByRole('link', { name: 'Open issue' }))
   expect((await screen.findByLabelText('Description')).textContent).toBe('With details')
   await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -187,7 +199,7 @@ it('keeps every check of a checklist, also with a slow tracker', async () => {
     await updateIssue(...args)
   })
   for (const name of ['one', 'two', 'three']) {
-    const box = () => screen.getByRole('checkbox', { name })
+    const box = (): HTMLElement => screen.getByRole('checkbox', { name })
     await user.click(box())
     expect(box()).toHaveProperty('checked', true)
     expect(document.activeElement).toBe(box())
@@ -222,7 +234,7 @@ it('does not send an image again to undo it', async () => {
   await waitFor(async () => {
     expect(await saved()).toBe('Before')
   })
-  expect(update.mock.calls.map(([, , images = []]) => images.length)).toEqual([1, 0])
+  expect(update.mock.calls.map((call) => call[2]?.length ?? 0)).toStrictEqual([1, 0])
 })
 
 it('says that the change to a comment is not saved yet', async () => {
@@ -266,13 +278,13 @@ it('keeps a new issue that was not added for the next time', async () => {
   await user.type(screen.getByLabelText('Title'), 'Later')
   await write('Description', 'Not **yet**')
   await user.click(screen.getByRole('button', { name: 'Close' }))
-  await screen.findByText(/Your new issue is not added yet/)
+  await screen.findByText(/Your new issue is not added yet/u)
   await user.click(screen.getByRole('button', { name: 'Add issue' }))
   expect(screen.getByLabelText('Title')).toHaveProperty('value', 'Later')
   await user.selectOptions(screen.getByLabelText('Started project'), 'Security audit export')
   screen.getByLabelText('Description').focus()
   await user.keyboard('{Control>}{Enter}{/Control}')
-  await screen.findByText(/^Added “Later”\./)
+  await screen.findByText(/^Added “Later”\./u)
   expect((await issueCalled('Later')).description).toBe('Not **yet**')
   await user.click(screen.getByRole('button', { name: 'Add issue' }))
   expect(screen.getByLabelText('Title')).toHaveProperty('value', '')
@@ -281,10 +293,11 @@ it('keeps a new issue that was not added for the next time', async () => {
 it('turns a pasted link into one', async () => {
   const { user } = await openWith('')
   const add = vi.spyOn(services.tracker, 'addComment')
-  const paste = (text: string) =>
+  const paste = (text: string): void => {
     fireEvent.paste(screen.getByLabelText('Add a comment'), {
       clipboardData: { files: [], getData: (type: string) => (type === 'text/plain' ? text : '') },
     })
+  }
   paste('[docs](https://example.com)')
   const link = await screen.findByRole('link', { name: 'docs' })
   expect(link.getAttribute('href')).toBe('https://example.com')
@@ -294,23 +307,24 @@ it('turns a pasted link into one', async () => {
   })
 })
 
-const pasteIn = (label: string, texts: Record<string, string>) =>
+const pasteIn = (label: string, texts: Record<string, string>): void => {
   fireEvent.paste(screen.getByLabelText(label), {
     clipboardData: { files: [], getData: (type: string) => texts[type] ?? '' },
   })
+}
 
 it.each([
   [
     'an error with its lines',
     { 'text/plain': 'Error\n    at Object.<anonymous> (/app.js:3)' },
-    /^```\nError\n {4}at Object\.<anonymous> \(\/app\.js:3\)\n```$/,
+    /^```\nError\n {4}at Object\.<anonymous> \(\/app\.js:3\)\n```$/u,
   ],
-  ['numbers', { 'text/plain': '1. a\n2. b' }, /^1\. a\n2\. b$/],
-  ['code', { 'text/plain': '```js\na\n```' }, /^```js\na\n```$/],
+  ['numbers', { 'text/plain': '1. a\n2. b' }, /^1\. a\n2\. b$/u],
+  ['code', { 'text/plain': '```js\na\n```' }, /^```js\na\n```$/u],
   [
     'an error',
     { 'text/plain': 'at Object.<anonymous> (/app.js:3)\nat run' },
-    /Object\.\\<anonymous>/,
+    /Object\.\\<anonymous>/u,
   ],
   [
     'Markdown from VS Code',
@@ -319,7 +333,7 @@ it.each([
       'text/html': '<div>## Title</div><div>- [ ] a</div>',
       'vscode-editor-data': '{"version":1,"mode":"markdown"}',
     },
-    /^## Title\n\n- \[ \] a$/,
+    /^## Title\n\n- \[ \] a$/u,
   ],
 ])('keeps all of %s that someone pastes', async (_, texts, expected) => {
   const { user, saved } = await openWith('')
@@ -378,14 +392,14 @@ it('keeps a new issue that could not be added after someone closed it', async ()
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add issue' }))
   await user.click(screen.getByRole('button', { name: 'Close' }))
   finish()
-  await screen.findByText(/could not be saved/)
+  await screen.findByText(/could not be saved/u)
   await user.click(screen.getByRole('button', { name: 'Add issue' }))
   expect(screen.getByLabelText('Title')).toHaveProperty('value', 'Mine')
 })
 
 it('keeps the tools of an editor that someone used, so that the next click lands', async () => {
   const { user } = await openWith('Text')
-  const editor = () => screen.getByLabelText('Add a comment').closest('.editor')
+  const editor = (): Element | null => screen.getByLabelText('Add a comment').closest('.editor')
   expect(editor()?.hasAttribute('data-open')).toBe(false)
   screen.getByLabelText('Add a comment').focus()
   await user.click(screen.getByLabelText('Title'))
@@ -396,7 +410,7 @@ it('stays on its page when someone comes back to a link that they followed', asy
   const { user } = await openWith('')
   await user.click(screen.getByRole('link', { name: 'Search that forgives typos' }))
   await screen.findByRole('heading', { name: 'Search that forgives typos' })
-  window.history.back()
+  globalThis.history.back()
   await screen.findByLabelText('Add a comment')
   expect(screen.queryByRole('dialog')).toBeNull()
 })
@@ -413,7 +427,7 @@ it('does not take what someone else changed for a change of the person', async (
   expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
   await screen.findByText('From someone else')
-  expect(screen.queryByText(/^Discarded/)).toBeNull()
+  expect(screen.queryByText(/^Discarded/u)).toBeNull()
 })
 
 it('shows a comment on the full page that was sent before', async () => {
@@ -439,10 +453,12 @@ it('adds a new issue once, however often someone asks for it', async () => {
   await user.type(screen.getByLabelText('Title'), 'Once')
   await user.selectOptions(screen.getByLabelText('Started project'), 'Security audit export')
   const form = screen.getByLabelText('Title').closest('form')
-  if (!form) throw new Error('No form')
+  if (!form) {
+    throw new Error('No form')
+  }
   fireEvent.submit(form)
   fireEvent.submit(form)
-  await screen.findByText(/^Added “Once”\./)
+  await screen.findByText(/^Added “Once”\./u)
   expect(create).toHaveBeenCalledTimes(1)
 })
 
@@ -531,7 +547,7 @@ it('leads back to a comment that could not be sent after someone closed the issu
   await user.click(screen.getByRole('button', { name: 'Comment' }))
   await user.click(screen.getByRole('button', { name: 'Close' }))
   finish()
-  await screen.findByText(/^Your comment on .* is not sent yet\.$/)
+  await screen.findByText(/^Your comment on .* is not sent yet\.$/u)
   await user.click(screen.getByRole('link', { name: 'Open issue' }))
   await waitFor(() => {
     expect(screen.getByLabelText('Add a comment').textContent).toBe('Not sent')
@@ -543,9 +559,11 @@ it('stays open when someone cancels the choice of a file', async () => {
   await user.click(screen.getByRole('button', { name: 'Remove personal data from exports' }))
   const dialog = screen.getByRole('dialog')
   const input = dialog.querySelector('input[type="file"]')
-  if (!input) throw new Error('No input')
+  if (!input) {
+    throw new Error('No input')
+  }
   // The issue closes with a step back.
-  const back = vi.spyOn(window.history, 'back')
+  const back = vi.spyOn(globalThis.history, 'back')
   fireEvent(input, new Event('cancel', { bubbles: true }))
   expect(back).not.toHaveBeenCalled()
   fireEvent(dialog, new Event('cancel'))
@@ -567,19 +585,21 @@ it('leaves a checklist on the page while someone checks it, so that it does not 
     expect(await saved()).toContain('- [x] one')
   })
   expect(one).toHaveProperty('checked', true)
-  for (const element of [one, two, bold, table]) expect(element.isConnected).toBe(true)
+  for (const element of [one, two, bold, table]) {
+    expect(element.isConnected).toBe(true)
+  }
 })
 
 it('drops the reminder of an issue that someone opens again', async () => {
   const user = await open('#board-core', 'Core team board')
-  const openIt = () =>
+  const openIt = async (): Promise<void> =>
     user.click(screen.getByRole('button', { name: 'Remove personal data from exports' }))
   await openIt()
   await write('Add a comment', 'Later')
   await user.click(screen.getByRole('button', { name: 'Close' }))
-  await screen.findByText(/is not sent yet/)
+  await screen.findByText(/is not sent yet/u)
   await openIt()
-  expect(screen.queryByText(/is not sent yet/)).toBeNull()
+  expect(screen.queryByText(/is not sent yet/u)).toBeNull()
   expect(screen.getByLabelText('Add a comment').textContent).toBe('Later')
 })
 
@@ -589,49 +609,52 @@ it('takes an image that someone drops next to the text, and ignores a file anywh
   const field = screen.getByLabelText('Add a comment')
   await user.click(field)
   // The editor has images of its own around the cursor.
-  const images = () => field.querySelectorAll('img[alt="screen"]')
-  const drop = (target: Element) => {
+  const images = (): NodeListOf<Element> => field.querySelectorAll('img[alt="screen"]')
+  const drop = (target: Element): Event => {
     const files = [new File(['x'], 'screen.png', { type: 'image/png' })]
-    // It is false when the browser does nothing with it.
-    return fireEvent.drop(target, { dataTransfer: { types: ['Files'], files } })
+    const event = createEvent.drop(target, { dataTransfer: { types: ['Files'], files } })
+    fireEvent(target, event)
+    return event
   }
-  expect(drop(screen.getByText('Tom Becker', { selector: '.comments *' }))).toBe(false)
+  // Prevented means that the browser does nothing with it.
+  const nextToIt = drop(screen.getByText('Tom Becker', { selector: '.comments *' }))
+  expect(nextToIt.defaultPrevented).toBe(true)
   expect(images()).toHaveLength(0)
   const editor = field.closest('.editor')
-  if (!(editor instanceof HTMLElement)) throw new Error('No editor')
-  expect(drop(within(editor).getByRole('button', { name: 'Bold' }))).toBe(false)
+  if (!(editor instanceof HTMLElement)) {
+    throw new Error('No editor')
+  }
+  expect(drop(within(editor).getByRole('button', { name: 'Bold' })).defaultPrevented).toBe(true)
   await waitFor(() => {
     expect(images()).toHaveLength(1)
   })
 })
 
 /** The board, with an issue open that has a checklist in a comment of someone else. */
-const openComments = async () => {
+const openComments = async (): Promise<OpenIssue<string[]>> => {
   const { id, title } = await issueCalled('Remove personal data from exports')
   const { addComment } = services.tracker
   await addComment(id, 'Mine\n\n- [ ] one\n- [ ] two')
   const user = await open('#board-core', 'Core team board')
   await user.click(screen.getByRole('button', { name: title }))
   await screen.findByText('Mine')
-  const saved = async () =>
+  const saved = async (): Promise<string[]> =>
     (await services.tracker.loadDetails(id, 100)).comments.map(({ text }) => text)
   return { user, saved, id }
 }
-const box = (name: string) => screen.getByRole('checkbox', { name })
+const box = (name: string): HTMLElement => screen.getByRole('checkbox', { name })
 
 it('checks an item in a comment without the editor, also in one of someone else', async () => {
   const { user, saved } = await openComments()
   await user.click(box('the export of last year'))
   expect(box('the export of last year')).toHaveProperty('checked', true)
   // The time is there too.
-  screen.getByText(/^Mar 28, 4:42\sPM$/)
+  screen.getByText(/^Mar 28, 4:42\sPM$/u)
   await user.click(box('one'))
+  const checked: unknown = expect.stringContaining('- [x] the export of last year')
+  const anyText: unknown = expect.anything()
   await waitFor(async () => {
-    expect(await saved()).toEqual([
-      expect.stringContaining('- [x] the export of last year') as string,
-      expect.anything() as string,
-      'Mine\n\n- [x] one\n- [ ] two',
-    ])
+    expect(await saved()).toStrictEqual([checked, anyText, 'Mine\n\n- [x] one\n- [ ] two'])
   })
 })
 
@@ -663,7 +686,7 @@ it('takes back a check in a comment that could not be saved', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   vi.spyOn(services.tracker, 'updateComment').mockRejectedValueOnce(new Error('Offline'))
   await user.click(box('one'))
-  await screen.findByText(/could not be saved/)
+  await screen.findByText(/could not be saved/u)
   await waitFor(() => {
     expect(box('one')).toHaveProperty('checked', false)
   })
@@ -680,7 +703,7 @@ it('keeps a check that was saved when the next one fails, before the comments lo
   })
   update.mockRejectedValueOnce(new Error('Offline'))
   await user.click(box('two'))
-  await screen.findByText(/could not be saved/)
+  await screen.findByText(/could not be saved/u)
   expect(box('one')).toHaveProperty('checked', true)
   expect(box('two')).toHaveProperty('checked', false)
   update.mockImplementation(updateComment)
@@ -716,7 +739,7 @@ it('keeps an edit of a comment that is still being saved when someone checks an 
     await answer
     await updateComment(...args)
   })
-  await user.click(screen.getAllByRole('button', { name: 'Edit your comment' })[0] as Element)
+  await user.click(firstOf(screen.getAllByRole('button', { name: 'Edit your comment' })))
   await write('Your comment', ' and more')
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await user.click(screen.getByRole('button', { name: 'Full page' }))
@@ -736,8 +759,14 @@ it('keeps a check on the full page when the dialog before it gets its answer', a
   const { loadDetails } = services.tracker
   const [dialog, page] = [slowAnswer(), slowAnswer()]
   vi.spyOn(services.tracker, 'loadDetails')
-    .mockImplementationOnce((id, count) => dialog.answer.then(() => loadDetails(id, count)))
-    .mockImplementationOnce((id, count) => page.answer.then(() => loadDetails(id, count)))
+    .mockImplementationOnce(async (id, count) => {
+      await dialog.answer
+      return loadDetails(id, count)
+    })
+    .mockImplementationOnce(async (id, count) => {
+      await page.answer
+      return loadDetails(id, count)
+    })
   fireEvent(document, new Event('visibilitychange'))
   await user.click(screen.getByRole('button', { name: 'Full page' }))
   dialog.finish()
@@ -776,21 +805,22 @@ it('leaves the checks alone in a comment that the tracker does not let someone c
 it('loads an image again only when its address is about to expire', async () => {
   const address = 'https://example.com/a.png'
   let count = 0
-  const loadDetails = vi.spyOn(services.tracker, 'loadDetails').mockImplementation(() => {
+  const loadDetails = vi.spyOn(services.tracker, 'loadDetails').mockImplementation(async () => {
     count += 1
-    return Promise.resolve({
+    return {
       comments: [],
       older: 0,
       imageUrls: { [address]: `${address}?${count}` },
       tagged: [],
-    })
+    }
   })
   await openWith(`![Screen](${address})`)
-  const source = () => screen.getByRole('img', { name: 'Screen' }).getAttribute('src')
+  const source = (): string | null =>
+    screen.getByRole('img', { name: 'Screen' }).getAttribute('src')
   await waitFor(() => {
     expect(source()).toBe(`${address}?1`)
   })
-  const lookAgain = async () => {
+  const lookAgain = async (): Promise<void> => {
     const before = loadDetails.mock.calls.length
     await act(async () => {
       fireEvent(document, new Event('visibilitychange'))

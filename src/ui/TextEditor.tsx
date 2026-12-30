@@ -1,13 +1,26 @@
-import { TextSelection, type Transaction } from '@tiptap/pm/state'
-import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { TextSelection } from '@tiptap/pm/state'
+import {
+  type ChainedCommands,
+  type Editor,
+  EditorContent,
+  useEditor,
+  useEditorState,
+} from '@tiptap/react'
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactElement,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
+import type { Team } from '../core/model.ts'
+import type { NewImage } from '../ports.ts'
 import { addressFor, draftOf, forgetDraft, keepDraft, newImagesIn } from './drafts.ts'
 import { canEdit, formatting, fromMarkdown, isCode, toMarkdown } from './formatting.ts'
 import { Icon } from './Icon.tsx'
-import { TagList, tagMarks, type ListKeys } from './TagList.tsx'
-import type { Workspace } from './useWorkspace.ts'
-import type { Team } from '../core/model.ts'
-import type { NewImage } from '../ports.ts'
+import { type ListKeys, TagList, tagMarks } from './TagList.tsx'
+import type { Outcome, Workspace } from './useWorkspace.ts'
 
 type Tool = {
   name: string
@@ -79,22 +92,23 @@ const TOOLS: Tool[] = [
   },
 ]
 /** From here, someone types on after the link. */
-const leaveLink = ({ tr }: { tr: Transaction }): boolean => {
-  tr.setSelection(TextSelection.create(tr.doc, tr.selection.to))
-  const link = tr.doc.type.schema.marks.link
-  if (link) tr.removeStoredMark(link)
-  return true
-}
+const leaveLink = (chain: ChainedCommands): ChainedCommands =>
+  chain.command(({ tr }) => {
+    tr.setSelection(TextSelection.create(tr.doc, tr.selection.to))
+    const link = tr.doc.type.schema.marks.link
+    if (link) {
+      tr.removeStoredMark(link)
+    }
+    return true
+  })
 
-/** Types an "@", which opens the list of people. */
+/** Types the sign that tags someone, which opens the list of people. */
 const startTag = (editor: Editor): void => {
   editor.view.focus()
   const { $to } = editor.state.selection
-  const isApart = /^$|[\s(]$/.test($to.parent.textBetween(0, $to.parentOffset, null, ' '))
+  const isApart = /^$|[\s(]$/u.test($to.parent.textBetween(0, $to.parentOffset, null, ' '))
   // After the chosen words, and not in their place. Nobody is tagged in a link.
-  editor
-    .chain()
-    .command(leaveLink)
+  leaveLink(editor.chain())
     .insertContent(isApart ? '@' : ' @')
     .run()
 }
@@ -111,8 +125,10 @@ const imagesOf = (data: DataTransfer | null): File[] =>
 const insertImages = (editor: Editor, files: readonly File[]): void => {
   editor.commands.focus()
   for (const file of files) {
-    if (editor.state.selection.$from.parent.content.size > 0) editor.commands.splitBlock()
-    const alt = file.name.replace(/\.\w+$/, '')
+    if (editor.state.selection.$from.parent.content.size > 0) {
+      editor.commands.splitBlock()
+    }
+    const alt = file.name.replace(/\.\w+$/u, '')
     editor
       .chain()
       .setImage({ src: addressFor(file), alt })
@@ -121,15 +137,21 @@ const insertImages = (editor: Editor, files: readonly File[]): void => {
   }
 }
 
+type KeyPress = Pick<globalThis.KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey'>
+const hasModifier = ({ metaKey, ctrlKey }: KeyPress): boolean => metaKey || ctrlKey
+const isSaveKey = (press: KeyPress): boolean => press.key === 'Enter' && hasModifier(press)
+
 /** A click on a tool leaves the cursor in the text. */
-const keepFocus = (event: MouseEvent) => {
+const keepFocus = (event: MouseEvent): void => {
   event.preventDefault()
 }
 
 /** In a toolbar, Tab goes past it, and the arrows go from button to button. */
-const goSideways = (event: KeyboardEvent<HTMLElement>) => {
+const goSideways = (event: KeyboardEvent<HTMLElement>): void => {
   const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
-  if (step === undefined || !(event.target instanceof HTMLButtonElement)) return
+  if (step === undefined || !(event.target instanceof HTMLButtonElement)) {
+    return
+  }
   const buttons = [...event.currentTarget.querySelectorAll('button')]
   buttons.at((buttons.indexOf(event.target) + step) % buttons.length)?.focus()
 }
@@ -147,35 +169,36 @@ const Toolbar = ({
   /** Whether the address of a link has the place of the tools. */
   isLinking: boolean
   setIsLinking: (isLinking: boolean) => void
-}) => {
+}): ReactElement => {
   const fileRef = useRef<HTMLInputElement>(null)
   const on = useEditorState({
     editor,
     selector: ({ editor: now }) => ({
-      names: TOOLS.filter(({ isOn }) => isOn?.(now)).map(({ name }) => name),
+      names: TOOLS.filter(({ isOn }) => isOn?.(now) === true).map(({ name }) => name),
       isCode: now.isActive('code') || now.isActive('codeBlock'),
       href: now.isActive('link') ? String(now.getAttributes('link').href) : null,
     }),
   })
   if (isLinking) {
-    const link = (href: string) => {
+    const link = (href: string): void => {
       setIsLinking(false)
       const change = editor.chain().focus().extendMarkRange('link')
-      if (href === '') change.unsetLink().run()
-      else {
-        const whole = /^(\w+:\/\/|mailto:)/.test(href) ? href : `https://${href}`
+      if (href === '') {
+        change.unsetLink().run()
+      } else {
+        const whole = /^(?:\w+:\/\/|mailto:)/u.test(href) ? href : `https://${href}`
         const address = whole.replaceAll(' ', '%20')
         // Without a selection there is nothing to click, so the address is the text.
-        if (editor.state.selection.empty && on.href === null)
-          change
-            .insertContent({
-              type: 'text',
-              text: address,
-              marks: [{ type: 'link', attrs: { href: address } }],
-            })
-            .command(leaveLink)
-            .run()
-        else change.setLink({ href: address }).command(leaveLink).run()
+        if (editor.state.selection.empty && on.href === null) {
+          const linked = change.insertContent({
+            type: 'text',
+            text: address,
+            marks: [{ type: 'link', attrs: { href: address } }],
+          })
+          leaveLink(linked).run()
+        } else {
+          leaveLink(change.setLink({ href: address })).run()
+        }
       }
     }
     return (
@@ -186,12 +209,15 @@ const Toolbar = ({
           defaultValue={on.href ?? ''}
           ref={(input) => input?.focus()}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter' && event.key !== 'Escape') return
+            if (event.key !== 'Enter' && event.key !== 'Escape') {
+              return
+            }
             // Not the dialog around it, or its form.
             event.preventDefault()
             event.stopPropagation()
-            if (event.key === 'Enter') link(event.currentTarget.value.trim())
-            else {
+            if (event.key === 'Enter') {
+              link(event.currentTarget.value.trim())
+            } else {
               setIsLinking(false)
               editor.commands.focus()
             }
@@ -203,7 +229,9 @@ const Toolbar = ({
           onMouseDown={keepFocus}
           onClick={(event) => {
             const input = event.currentTarget.previousElementSibling
-            if (input instanceof HTMLInputElement) link(input.value.trim())
+            if (input instanceof HTMLInputElement) {
+              link(input.value.trim())
+            }
           }}
         >
           {on.href === null ? 'Add link' : 'Save link'}
@@ -279,7 +307,9 @@ const Toolbar = ({
         // Not `disabled`: a click on that would take the focus out of the text.
         aria-disabled={on.isCode}
         onClick={() => {
-          if (!on.isCode) startTag(editor)
+          if (!on.isCode) {
+            startTag(editor)
+          }
         }}
       >
         <Icon lines={TAG_SOMEONE} />
@@ -359,12 +389,12 @@ export const TextEditor = ({
   /** Whether it is there for the next text after a save. */
   isReused?: boolean
   /** Whether it was saved. If not, the draft stays. */
-  onSave?: (text: string, images: NewImage[]) => Promise<boolean>
+  onSave?: (text: string, images: NewImage[]) => Promise<Outcome>
   /** It was not saved, and by then someone had closed the issue. The draft is there. */
   onLeft?: () => void
   /** With what was typed, if that is lost now. */
   onCancel?: (lost: string | null) => void
-}) => {
+}): ReactElement => {
   /** Someone else can change it meanwhile, which is not something to save here. */
   const [base] = useState(text)
   const [start] = useState(() => draftOf(draftKey) ?? text)
@@ -381,10 +411,10 @@ export const TextEditor = ({
   const [unchanged] = useState(() => (isPlain ? base : toMarkdown(fromMarkdown(base))))
   const ref = useRef<HTMLDivElement>(null)
   /** Its button too, which can be below the end of a dialog. */
-  const showAll = () => {
+  const showAll = (): void => {
     ref.current?.scrollIntoView({ block: 'nearest' })
   }
-  const change = (written: string) => {
+  const change = (written: string): void => {
     const next = written === unchanged ? base : written
     keepDraft(draftKey, next, base)
     setNow(next)
@@ -394,9 +424,12 @@ export const TextEditor = ({
     ...formatting((address) => imageUrls?.[address] ?? address),
     tagMarks([...(tagged ?? []), ...workspace.people.flatMap(({ handle }) => handle ?? [])]),
   ])
-  const addImages = (images: File[]) => {
-    if (canAddImages) insertImages(editor, images)
-    else setHasRefused(true)
+  const addImages = (images: File[]): void => {
+    if (canAddImages) {
+      insertImages(editor, images)
+    } else {
+      setHasRefused(true)
+    }
   }
   const editor = useEditor({
     extensions,
@@ -406,8 +439,13 @@ export const TextEditor = ({
     autofocus: isFocused && !isPlain ? 'end' : false,
     editorProps: {
       handleKeyDown: (_, event) => {
-        if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey))
-          return saveWithKeys(event)
+        if (isSaveKey(event)) {
+          saveOrSubmit()
+          return true
+        }
+        if (event.key.toLowerCase() !== 'k' || !hasModifier(event)) {
+          return false
+        }
         event.preventDefault()
         setIsLinking(true)
         return true
@@ -427,12 +465,13 @@ export const TextEditor = ({
         // Text from an editor or an AI is often Markdown.
         const isMarkdown =
           (page === '' || isFromFile === true) &&
-          /\n|\]\(https?:/.test(plain) &&
+          /\n|\]\(https?:/u.test(plain) &&
           !editor.isActive('codeBlock')
         // A spreadsheet, or a document, adds a picture of its text.
         const hasText = page !== '' && plain.trim() !== ''
-        if (images.length > 0 && !hasText) addImages(images)
-        else if (isMarkdown && isCode(plain)) {
+        if (!hasText && images.length > 0) {
+          addImages(images)
+        } else if (isMarkdown && isCode(plain)) {
           const code = { type: 'codeBlock', content: [{ type: 'text', text: plain.trimEnd() }] }
           editor.commands.insertContent(code)
           // What does not fit is no Markdown, such as "<b" in a text.
@@ -441,17 +480,23 @@ export const TextEditor = ({
           // It goes on in the line where the cursor is.
           const isLine = blocks.length === 1 && blocks[0]?.type === 'paragraph'
           editor.commands.insertContent(isLine ? (blocks[0]?.content ?? []) : blocks)
-        } else return false
+        } else {
+          return false
+        }
         return true
       },
       handleDrop: (view, event, _, isMoved) => {
         const images = imagesOf(event.dataTransfer)
         // An image of this text can be a file too.
-        if (isMoved || images.length === 0) return false
+        if (isMoved || images.length === 0) {
+          return false
+        }
         event.preventDefault()
         const place = view.posAtCoords({ left: event.clientX, top: event.clientY })
         // After the paragraph, and not in the middle of a word.
-        if (place) editor.commands.setTextSelection(view.state.doc.resolve(place.pos).end())
+        if (place) {
+          editor.commands.setTextSelection(view.state.doc.resolve(place.pos).end())
+        }
         addImages(images)
         return true
       },
@@ -465,10 +510,13 @@ export const TextEditor = ({
       },
     },
     onCreate: ({ editor: current }) => {
-      if (!isFocused) current.commands.setTextSelection(current.state.doc.content.size)
+      if (!isFocused) {
+        current.commands.setTextSelection(current.state.doc.content.size)
+      }
       // The end of a long text is out of sight for someone who was reading its start.
-      else if (current.view.dom.scrollHeight > current.view.dom.clientHeight)
+      else if (current.view.dom.scrollHeight > current.view.dom.clientHeight) {
         current.commands.focus('start')
+      }
     },
     onUpdate: ({ editor: current }) => {
       change(toMarkdown(current.getJSON()))
@@ -480,8 +528,9 @@ export const TextEditor = ({
   })
   // Its tools come with the first click, and they are only there now.
   useEffect(() => {
-    if (isOpen && (isFocused || ref.current?.contains(document.activeElement)))
+    if (isOpen && (isFocused || ref.current?.contains(document.activeElement) === true)) {
       ref.current?.scrollIntoView({ block: 'nearest' })
+    }
   }, [isOpen, isFocused])
   // What someone types now would not be in what is saved.
   useEffect(() => {
@@ -489,13 +538,15 @@ export const TextEditor = ({
   }, [editor, isSaving])
   useEffect(() => {
     const whole = ref.current
-    const open = () => {
+    const open = (): void => {
       setIsOpen(true)
     }
     whole?.addEventListener('focusin', open)
     // An image has no height before.
-    const grow = () => {
-      if (whole?.contains(document.activeElement)) whole.scrollIntoView({ block: 'nearest' })
+    const grow = (): void => {
+      if (whole?.contains(document.activeElement) === true) {
+        whole.scrollIntoView({ block: 'nearest' })
+      }
     }
     whole?.addEventListener('load', grow, true)
     return () => {
@@ -505,31 +556,41 @@ export const TextEditor = ({
   }, [])
   useEffect(() => {
     const field = plainRef.current
-    if (!isFocused || !field) return
+    if (!isFocused || !field) {
+      return
+    }
     field.focus()
     field.setSelectionRange(field.value.length, field.value.length)
   }, [isFocused])
   /** Puts the cursor back after a save, unless the person is somewhere else by now. */
-  const goOn = () => {
+  const goOn = (): void => {
     editor.setEditable(true, false)
     const { activeElement, body } = document
-    if (activeElement !== body && !ref.current?.contains(activeElement)) return
+    if (activeElement !== body && ref.current?.contains(activeElement) !== true) {
+      return
+    }
     editor.commands.focus()
     // What was sent is above it now, and can push its button out of sight.
     requestAnimationFrame(showAll)
   }
-  const save = () => {
-    if (!onSave || isSaving || !canSave) return
+  const save = (): void => {
+    if (!onSave || isSaving || !canSave) {
+      return
+    }
     setIsSaving(true)
     // Closing the issue now does not say that this is not saved.
     forgetDraft(draftKey)
-    void onSave(now, newImagesIn(now)).then((isSaved) => {
+    void onSave(now, newImagesIn(now)).then((outcome) => {
       setIsSaving(false)
-      if (!isSaved) {
+      if (outcome !== 'saved') {
         keepDraft(draftKey, now, base)
-        if (editor.isDestroyed) onLeft?.()
+        if (editor.isDestroyed) {
+          onLeft?.()
+        }
         // For another try.
-        else goOn()
+        else {
+          goOn()
+        }
       }
       // It is gone when someone closed the issue meanwhile.
       else if (isReused && !editor.isDestroyed) {
@@ -543,11 +604,13 @@ export const TextEditor = ({
   }
   const isSame = now.trim() === base.trim()
   const canSave = !isSame && (canBeEmpty || now.trim() !== '')
-  const saveWithKeys = (event: Pick<globalThis.KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey'>) => {
-    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return false
-    if (onSave) save()
-    else ref.current?.closest('form')?.requestSubmit()
-    return true
+  /** Without a button of its own, it is part of a form. */
+  const saveOrSubmit = (): void => {
+    if (onSave) {
+      save()
+    } else {
+      ref.current?.closest('form')?.requestSubmit()
+    }
   }
   return (
     <div
@@ -559,7 +622,9 @@ export const TextEditor = ({
       onDrop={(event) => {
         const images = imagesOf(event.dataTransfer)
         const isTaken = event.isDefaultPrevented() || editor.view.dragging !== null
-        if (isTaken || isPlain || isSaving || images.length === 0) return
+        if (isTaken || isPlain || isSaving || images.length === 0) {
+          return
+        }
         event.preventDefault()
         addImages(images)
       }}
@@ -576,7 +641,11 @@ export const TextEditor = ({
             onChange={(event) => {
               change(event.target.value)
             }}
-            onKeyDown={saveWithKeys}
+            onKeyDown={(event) => {
+              if (isSaveKey(event)) {
+                saveOrSubmit()
+              }
+            }}
           />
           <small>
             This is its Markdown, because it has formatting that this editor does not know.

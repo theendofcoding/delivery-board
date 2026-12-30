@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { type ReactElement, useState } from 'react'
 import { addDays } from '../core/day.ts'
-import { shortName, type Period, type Source } from '../core/model.ts'
+import { type Period, shortName, type Source } from '../core/model.ts'
 import { isUsualLength, lengthOf, nameWithLength } from '../core/periods.ts'
 import { lastRank } from '../core/planning.ts'
 import {
@@ -34,15 +34,15 @@ export const NewProjectDialog = ({
   workspace: Workspace
   period: Period
   onClose: () => void
-}) => {
+}): ReactElement => {
   const { projects, plans, people, sources, tracker, planStore, run } = workspace
   const [ownerId, setOwnerId] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
-  const countIn = ({ id }: Source) =>
+  const countIn = ({ id }: Source): number =>
     projects.filter((one) => one.project.sourceId === id && one.period?.teamId === period.team.id)
       .length
   /** Until someone chooses one, where most projects of the team are. */
-  const usual = sources.toSorted((a, b) => countIn(b) - countIn(a))[0]?.id
+  const usual = sources.toSorted((one, other) => countIn(other) - countIn(one))[0]?.id
   const isMissingOne =
     hiddenIn(
       workspace,
@@ -76,7 +76,7 @@ export const NewProjectDialog = ({
           const names = open.map(({ name }) => name)
           const source = open.find(({ id }) => id === sourceId)
           const to =
-            source && (open.length > 1 || isMissingOne)
+            source && (isMissingOne || open.length > 1)
               ? ` to ${shortName(source.name, names)}`
               : ''
           const form = event.currentTarget
@@ -97,15 +97,22 @@ export const NewProjectDialog = ({
               })
               return project
             },
-            ({ id }) => ({
-              text: `Added “${title}”${to}${place === null ? '' : ` as number ${place}`}.`,
-              link: { text: 'Open project', href: projectHref(id) },
-            }),
-          ).then((saved) => {
+            {
+              notice: ({ id }) => ({
+                text: `Added “${title}”${to}${place === null ? '' : ` as number ${place}`}.`,
+                link: { text: 'Open project', href: projectHref(id) },
+              }),
+            },
+          ).then((outcome) => {
             // Someone can have closed it, and opened a new one.
-            if (!form.isConnected) return
-            if (saved) onClose()
-            else setIsSaving(false)
+            if (!form.isConnected) {
+              return
+            }
+            if (outcome === 'saved') {
+              onClose()
+            } else {
+              setIsSaving(false)
+            }
           })
         }}
       >
@@ -171,7 +178,7 @@ export const PeriodDialog = ({
   previous: Period | undefined
   next: Period | undefined
   onClose: () => void
-}) => {
+}): ReactElement => {
   const { projects, isUsed, today } = workspace
   const { team } = period
   const [typed, setTyped] = useState<string | null>(null)
@@ -189,15 +196,17 @@ export const PeriodDialog = ({
   const name = typed ?? (length ? nameWithLength(period, previous, length) : period.name)
   const fields = { name: name.trim(), endOn, ...(!previous && { startOn }) }
   const following = isValid
-    ? followingPeriod(workspace, period, fields, next, length ?? team.periodLength)
+    ? followingPeriod(workspace, period, { fields, next }, length ?? team.periodLength)
     : undefined
   return (
     <Dialog title="Edit period" closeText="Cancel" onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          void changePeriod(workspace, period, fields, next, length).then((saved) => {
-            if (saved) onClose()
+          void changePeriod(workspace, period, { fields, next }, length).then((outcome) => {
+            if (outcome === 'saved') {
+              onClose()
+            }
           })
         }}
       >

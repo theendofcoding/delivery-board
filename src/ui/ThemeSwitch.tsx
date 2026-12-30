@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'react'
+import { type ReactElement, useLayoutEffect } from 'react'
 import { Icon } from './Icon.tsx'
 import { useRemembered } from './useRemembered.ts'
 
@@ -27,7 +27,7 @@ const THEMES: Partial<Record<string, Theme>> = {
 }
 
 /** Light, dark, or what the device has. */
-export const ThemeSwitch = () => {
+export const ThemeSwitch = (): ReactElement => {
   const [theme, setTheme] = useRemembered('theme', 'auto')
   const { name, next, scheme, icon } = THEMES[theme] ?? AUTO
   useLayoutEffect(() => {

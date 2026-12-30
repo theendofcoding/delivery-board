@@ -3,14 +3,13 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { createSampleServices } from '../adapters/sample/services.ts'
-import type { Person } from '../core/model.ts'
-import type { PlanStore } from '../ports.ts'
+import type { Member, StoredPeriod, Team } from '../core/model.ts'
 import { projectHref } from './route.ts'
-import { TODAY, services, open, projectCalled, setUp } from './testing.tsx'
+import { open, projectCalled, services, setUp, slowAnswer, TODAY } from './testing.tsx'
 
 setUp()
 
-const dataTeam = async () => {
+const dataTeam = async (): Promise<{ team: Team | undefined; periods: StoredPeriod[] }> => {
   const { teams, periods } = await services.planStore.load()
   const team = teams.find(({ name }) => name === 'Data team')
   return { team, periods: periods.filter(({ teamId }) => teamId === team?.id) }
@@ -23,7 +22,8 @@ it('empties the turns to come when their length changes, and undoes it', async (
     personIds: ['person-1'],
   })
   const user = await open('#team', 'Core team')
-  const turnCount = async () => (await services.planStore.load()).periods[0]?.turns.length
+  const turnCount = async (): Promise<number | undefined> =>
+    (await services.planStore.load()).periods[0]?.turns.length
   const weeks = screen.getByLabelText('Weeks in a turn')
   await user.clear(weeks)
   await user.type(weeks, '1{Enter}')
@@ -41,19 +41,21 @@ it('adds time off, and offers the later end it causes', async () => {
   fireEvent.change(screen.getByLabelText('First day off'), { target: { value: '2026-04-06' } })
   fireEvent.change(screen.getByLabelText('Last day off'), { target: { value: '2026-04-10' } })
   const form = screen.getByLabelText('Last day off').closest('form')
-  if (!form) throw new Error('No form')
+  if (!form) {
+    throw new Error('No form')
+  }
   await user.click(within(form).getByRole('button', { name: 'Add' }))
   await within(screen.getByRole('dialog')).findByText('Apr 6 to Apr 10')
   cleanup()
 
   const { project } = await projectCalled('Team invitations without support')
   const again = await open(projectHref(project.id), project.title)
-  await again.click(screen.getByRole('button', { name: /^Use Apr/ }))
+  await again.click(screen.getByRole('button', { name: /^Use Apr/u }))
   await waitFor(async () => {
     const { dueOn } = (await projectCalled(project.title)).project
     expect(dueOn !== null && project.dueOn !== null && dueOn > project.dueOn).toBe(true)
   })
-  expect(screen.queryByRole('button', { name: /^Use Apr/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Use Apr/u })).toBeNull()
 })
 
 it('sets up a new team and its people, and has a period ready for it', async () => {
@@ -62,20 +64,22 @@ it('sets up a new team and its people, and has a period ready for it', async () 
   await user.type(within(screen.getByRole('dialog')).getByLabelText('Team name'), 'Data team')
   await user.click(screen.getByRole('button', { name: 'Create team' }))
   await screen.findByRole('heading', { level: 1, name: 'Data team' })
-  expect(window.location.hash).toBe('#team-data-team')
+  expect(globalThis.location.hash).toBe('#team-data-team')
 
   await user.type(screen.getByLabelText('Add someone'), 'wei')
-  await user.click(await screen.findByRole('option', { name: /^Wei Chen.*Also on Core team$/ }))
+  await user.click(await screen.findByRole('option', { name: /^Wei Chen.*Also on Core team$/u }))
   await screen.findByText('Added Wei Chen to Data team.')
-  expect((await dataTeam()).team?.members.map(({ personId }) => personId)).toEqual(['person-4'])
+  expect((await dataTeam()).team?.members.map(({ personId }) => personId)).toStrictEqual([
+    'person-4',
+  ])
 
   // The period is there, and stored only once something is in it.
   await user.click(screen.getByRole('link', { name: 'Plan' }))
   await screen.findByRole('heading', { level: 1, name: 'Q2 2026' })
-  expect((await dataTeam()).periods).toEqual([])
+  expect((await dataTeam()).periods).toStrictEqual([])
   await user.click(screen.getByRole('button', { name: 'Add to Q2 2026: Dark mode for reports' }))
   await screen.findByText('Moved “Dark mode for reports” to Q2 2026.')
-  expect((await dataTeam()).periods.map(({ id }) => id)).toEqual(['data-team-2026-04-01'])
+  expect((await dataTeam()).periods.map(({ id }) => id)).toStrictEqual(['data-team-2026-04-01'])
   expect((await projectCalled('Dark mode for reports')).period?.name).toBe('Q2 2026')
 })
 
@@ -111,20 +115,20 @@ it('finds people in the tracker by name or username, and adds them one after the
   // Two people called Ana: one is on the team already, and cannot be added twice.
   await user.type(field, 'ana')
   await screen.findByText('2 people found')
-  const here = screen.getByRole('option', { name: /^Ana Souza.*Already on the team$/ })
+  const here = screen.getByRole('option', { name: /^Ana Souza.*Already on the team$/u })
   expect(here.getAttribute('aria-disabled')).toBe('true')
   await user.click(here)
   await user.keyboard('{ArrowUp}{Enter}')
   await screen.findByText('Added Ana Lindqvist to Core team.')
-  const added = async () =>
+  const added = async (): Promise<string[] | undefined> =>
     (await services.planStore.load()).teams[0]?.members.slice(6).map(({ personId }) => personId)
-  expect(await added()).toEqual(['person-12', 'person-9'])
+  expect(await added()).toStrictEqual(['person-12', 'person-9'])
 
   // They have no work in the tracker, so the plan is what knows their names.
   screen.getByText('Ana Lindqvist', { selector: '.members b' })
   await user.click(screen.getByRole('button', { name: 'Undo', hidden: true }))
   await waitFor(async () => {
-    expect(await added()).toEqual(['person-12'])
+    expect(await added()).toStrictEqual(['person-12'])
   })
 })
 
@@ -134,11 +138,9 @@ it('offers people who have work, and says so when it finds nobody or cannot sear
   await user.click(field)
   screen.getByText('Already have work in your tracker')
   const list = within(screen.getByRole('listbox', { name: 'People' }))
-  expect(list.getAllByRole('option').map((one) => one.querySelector('b')?.textContent)).toEqual([
-    'Jonas Berg',
-    'Sara Haddad',
-    'Mina Park',
-  ])
+  expect(
+    list.getAllByRole('option').map((one) => one.querySelector('b')?.textContent),
+  ).toStrictEqual(['Jonas Berg', 'Sara Haddad', 'Mina Park'])
   await user.type(field, 'zzz')
   await screen.findByText(
     'No one with access to your repositories matches “zzz”. A repository admin can let them in.',
@@ -153,33 +155,33 @@ it('offers people who have work, and says so when it finds nobody or cannot sear
     'No one with access to your repositories matches “zzzz”. A repository admin can let them in.',
   )
   await user.keyboard('{Escape}')
-  expect(screen.queryByText(/^No one with access/)).toBeNull()
+  expect(screen.queryByText(/^No one with access/u)).toBeNull()
   // A browser would also empty the field, unless the key is stopped.
   expect(fireEvent.keyDown(field, { key: 'Escape' })).toBe(false)
 })
 
 it('shows the answer to what someone typed last', async () => {
-  let answer: (people: Person[]) => void = () => undefined
-  const slow = new Promise<Person[]>((resolve) => {
-    answer = resolve
-  })
+  const { answer, finish } = slowAnswer()
   const user = await open('#team', 'Core team')
-  vi.spyOn(services.tracker, 'findPeople').mockReturnValueOnce(slow)
+  const find = vi.spyOn(services.tracker, 'findPeople').mockImplementationOnce(async () => {
+    await answer
+    return [{ id: 'person-10', name: 'Omar Farouk', handle: null }]
+  })
   await user.type(screen.getByLabelText('Add someone'), 'omar')
   await waitFor(() => {
-    expect(services.tracker.findPeople).toHaveBeenCalledWith('omar')
+    expect(find).toHaveBeenCalledWith('omar')
   })
   await user.clear(screen.getByLabelText('Add someone'))
   await user.type(screen.getByLabelText('Add someone'), 'julia')
-  await screen.findByRole('option', { name: /^Julia Novak/ })
+  await screen.findByRole('option', { name: /^Julia Novak/u })
   await act(async () => {
-    answer([{ id: 'person-10', name: 'Omar Farouk', handle: null }])
-    await slow
+    finish()
+    await find.mock.results[0]?.value
   })
   expect(
     within(screen.getByRole('listbox', { name: 'People' })).queryByText('Omar Farouk'),
   ).toBeNull()
-  screen.getByRole('option', { name: /^Julia Novak/ })
+  screen.getByRole('option', { name: /^Julia Novak/u })
 })
 
 it('gives a second team with the same name its own link', async () => {
@@ -189,7 +191,7 @@ it('gives a second team with the same name its own link', async () => {
     await user.type(within(screen.getByRole('dialog')).getByLabelText('Team name'), 'Data team')
     await user.click(screen.getByRole('button', { name: 'Create team' }))
     await waitFor(() => {
-      expect(window.location.hash).toBe(`#team-data-team${id}`)
+      expect(globalThis.location.hash).toBe(`#team-data-team${id}`)
     })
   }
 })
@@ -201,7 +203,7 @@ it('removes a person, whose projects keep their name, and puts them back', async
   await screen.findByText(
     'Removed Wei Chen from Core team. Their name is still on “File uploads on the new storage”.',
   )
-  expect((await projectCalled('File uploads on the new storage')).plan.personIds).toEqual([
+  expect((await projectCalled('File uploads on the new storage')).plan.personIds).toStrictEqual([
     'person-4',
   ])
 
@@ -213,15 +215,17 @@ it('removes a person, whose projects keep their name, and puts them back', async
     expect(screen.queryByText('Not on the team')).toBeNull()
   })
   // In the same place as before, with their time off.
-  expect((await services.planStore.load()).teams[0]?.members).toEqual(before)
+  expect((await services.planStore.load()).teams[0]?.members).toStrictEqual(before)
 })
 
 it('goes to the search after the last person is removed', async () => {
   const user = await open('#team', 'Core team')
-  const buttons = () => screen.queryAllByRole('button', { name: /^Remove / })
+  const buttons = (): HTMLElement[] => screen.queryAllByRole('button', { name: /^Remove /u })
   for (let left = buttons().length; left > 0; left -= 1) {
     const [first] = buttons()
-    if (first) await user.click(first)
+    if (first) {
+      await user.click(first)
+    }
     await waitFor(() => {
       expect(buttons()).toHaveLength(left - 1)
     })
@@ -233,20 +237,21 @@ it('goes to the search after the last person is removed', async () => {
 
 it('saves the settings of a team, but not a value that is out of range', async () => {
   const user = await open('#team', 'Core team')
-  const settings = async () => (await services.planStore.load()).teams[0]
-  const type = async (label: string, value: string) => {
+  const settings = async (): Promise<Team | undefined> => (await services.planStore.load()).teams[0]
+  const type = async (label: string, value: string): Promise<void> => {
     const input = screen.getByLabelText(label)
     await user.clear(input)
-    await user.type(input, `${value}{Enter}`)
+    await user.type(input, value)
+    await user.keyboard('{Enter}')
   }
   await type('Buffer (%)', '30')
-  screen.getByText(/One exception: Leo Martin has 1\.$/)
+  screen.getByText(/One exception: Leo Martin has 1\.$/u)
   await type('Projects at once, per person', '3')
   await waitFor(async () => {
     expect(await settings()).toMatchObject({ bufferShare: 0.3, projectsAtOnce: 3 })
   })
-  screen.getByText(/5 weeks become 6\.5 weeks\./)
-  expect(screen.getAllByText(/^Up to 3 projects at once, takes support turns/)).toHaveLength(5)
+  screen.getByText(/5 weeks become 6\.5 weeks\./u)
+  expect(screen.getAllByText(/^Up to 3 projects at once, takes support turns/u)).toHaveLength(5)
   screen.getByText('Up to 1 project at once (the team’s default is 3), takes no support turns')
   await type('Buffer (%)', '300')
   await screen.findByRole('alert')
@@ -254,11 +259,18 @@ it('saves the settings of a team, but not a value that is out of range', async (
 })
 
 it('works with a plan store that is a class', async () => {
-  // Its methods are not its own then, but those of its class.
-  services.planStore = Object.create(services.planStore) as PlanStore
+  // Its methods are not its own then, but those of its class. So this one starts as a copy, to have
+  // the right type without a cast, and then only inherits them.
+  const { planStore } = services
+  const instance = { ...planStore }
+  for (const name of Object.keys(planStore)) {
+    Reflect.deleteProperty(instance, name)
+  }
+  Object.setPrototypeOf(instance, planStore)
+  services.planStore = instance
   const user = await open('#team', 'Core team')
   await user.click(screen.getByRole('button', { name: 'Remove Wei Chen' }))
-  await screen.findByText(/^Removed Wei Chen from Core team\./)
+  await screen.findByText(/^Removed Wei Chen from Core team\./u)
 })
 
 it('saves time off when someone closes without "Add"', async () => {
@@ -269,11 +281,11 @@ it('saves time off when someone closes without "Add"', async () => {
   await user.click(last)
   fireEvent.change(last, { target: { value: '2026-04-10' } })
   await user.click(screen.getByRole('button', { name: 'Close' }))
-  await screen.findByText(/off Apr 6 to Apr 10/)
+  await screen.findByText(/off Apr 6 to Apr 10/u)
   cleanup()
   const { project } = await projectCalled('Security audit export')
   await open(projectHref(project.id), project.title)
-  screen.getByText(/Off Apr 6 to Apr 10/)
+  screen.getByText(/Off Apr 6 to Apr 10/u)
 })
 
 it('says what changed for a person, and undoes it', async () => {
@@ -281,7 +293,7 @@ it('says what changed for a person, and undoes it', async () => {
   await user.click(screen.getByRole('button', { name: 'Edit Ana Souza' }))
   const limit = screen.getByLabelText('Projects at once')
   const { id } = (await services.tracker.findPeople('ana souza'))[0] ?? {}
-  const ana = async () =>
+  const ana = async (): Promise<Member | undefined> =>
     (await services.planStore.load()).teams[0]?.members.find((one) => one.personId === id)
   const before = await ana()
   await user.type(limit, '1{Enter}')
@@ -289,17 +301,17 @@ it('says what changed for a person, and undoes it', async () => {
   expect(await ana()).toMatchObject({ projectsAtOnce: 1 })
   await user.click(screen.getByRole('button', { name: 'Undo' }))
   await waitFor(async () => {
-    expect(await ana()).toEqual(before)
+    expect(await ana()).toStrictEqual(before)
   })
 })
 
 it('closes the dialog of a person when another team is on screen, and leaves it closed', async () => {
   const user = await open('#team-core', 'Core team')
   await user.click(screen.getByRole('button', { name: 'Edit Ana Souza' }))
-  window.location.hash = '#team-mobile'
+  globalThis.location.hash = '#team-mobile'
   await screen.findByRole('heading', { level: 1, name: 'Mobile team' })
   expect(screen.queryByRole('dialog')).toBeNull()
-  window.location.hash = '#team-core'
+  globalThis.location.hash = '#team-core'
   await screen.findByRole('heading', { level: 1, name: 'Core team' })
   expect(screen.queryByRole('dialog')).toBeNull()
 })
@@ -312,8 +324,9 @@ it('lets the first dates of a new team say how long its periods are', async () =
   await screen.findByRole('heading', { level: 1, name: 'Data team' })
   await user.click(screen.getByRole('link', { name: 'Plan' }))
   await user.click(await screen.findByRole('button', { name: 'Edit period' }))
-  const type = (label: string, value: string) =>
+  const type = (label: string, value: string): void => {
     fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  }
   type('Name', 'Sprint 1')
   type('First day', '2026-04-06')
   // Starting a few days into the quarter does not say that every period is that short.
@@ -337,14 +350,14 @@ it('replaces time off when someone fills in new dates and removes the old ones',
   await user.click(screen.getByRole('button', { name: 'Remove Apr 6 to Apr 10' }))
   await waitFor(async () => {
     const { teams } = await services.planStore.load()
-    expect(teams[0]?.members[0]?.timeOff).toEqual([{ from: '2026-05-04', to: '2026-05-08' }])
+    expect(teams[0]?.members[0]?.timeOff).toStrictEqual([{ from: '2026-05-04', to: '2026-05-08' }])
   })
 })
 
 it('leads a team without people to its first step', async () => {
   const { teams } = await services.planStore.load()
-  const core = teams.find(({ id }) => id === 'core')
-  for (const { personId } of core?.members ?? []) {
+  const members = teams.find(({ id }) => id === 'core')?.members ?? []
+  for (const { personId } of members) {
     await services.planStore.removeMember('core', personId)
   }
   const user = await open('#plan-core-7', 'Cycle 7')
@@ -364,6 +377,6 @@ it('shows a username once for someone without a name', async () => {
     { id: 'person-20', name: 'octo-dev', handle: 'octo-dev' },
   ])
   await user.type(screen.getByLabelText('Add someone'), 'o')
-  const option = await screen.findByRole('option', { name: /octo-dev/ })
+  const option = await screen.findByRole('option', { name: /octo-dev/u })
   expect(within(option).getAllByText('octo-dev')).toHaveLength(1)
 })

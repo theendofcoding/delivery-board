@@ -1,17 +1,17 @@
 /** What deserves a conversation this week. Every rule and number is explained in SPEC.md. */
-import { addDays, daysBetween, type Day } from './day.ts'
+import { addDays, type Day, daysBetween } from './day.ts'
 import {
   currentStatus,
+  type Issue,
   lastMovedOn,
   type Period,
   type PlannedProject,
-  type Issue,
   type WholePlan,
 } from './model.ts'
 import { projectState } from './planning.ts'
 import { areAllDone, FORECAST_NEEDS, forecastFinish, progressOn } from './progress.ts'
-import { waitProblem, type Wait } from './waiting.ts'
-import { endsAfterPeriod, expectedFinish, shortageOf, type Shortage } from './staffing.ts'
+import { expectedFinish, isDueAfterPeriod, type Shortage, shortageOf } from './staffing.ts'
+import { type Wait, waitProblem } from './waiting.ts'
 
 export type Signal =
   /** `earliest` is when it can finish at best, or `null` when the end date has passed. */
@@ -43,8 +43,12 @@ const dateSignal = (startOn: Day, planned: PlannedProject, whole: WholePlan): Si
     project: { dueOn },
     issues,
   } = planned
-  if (dueOn === null) return null
-  if (today > dueOn) return { kind: 'likely-late', earliest: null }
+  if (dueOn === null) {
+    return null
+  }
+  if (today > dueOn) {
+    return { kind: 'likely-late', earliest: null }
+  }
   const forecast = expectedFinish(startOn, planned, whole)
   if (forecast.kind === 'too-early') {
     const { done, total } = progressOn(issues, today)
@@ -57,16 +61,20 @@ const dateSignal = (startOn: Day, planned: PlannedProject, whole: WholePlan): Si
       ? { kind: 'slow-start', expected: Math.max(Math.round(total * share), done + 1) }
       : null
   }
-  if (forecast.kind === 'no-pace') return { kind: 'date-at-risk', latest: null }
+  if (forecast.kind === 'no-pace') {
+    return { kind: 'date-at-risk', latest: null }
+  }
   const { earliest, latest } = forecast
-  if (earliest > dueOn) return { kind: 'likely-late', earliest }
+  if (earliest > dueOn) {
+    return { kind: 'likely-late', earliest }
+  }
   return latest === null || latest > dueOn ? { kind: 'date-at-risk', latest } : null
 }
 
 const isUnstaffed = ({ plan, period }: PlannedProject): boolean =>
   period !== null &&
   period.team.members.length > 0 &&
-  !period.team.members.some(({ personId }) => plan.personIds.includes(personId))
+  period.team.members.every(({ personId }) => !plan.personIds.includes(personId))
 
 /**
  * What deserves a conversation, most urgent first. Only active projects have signals, except the ones
@@ -77,35 +85,46 @@ export const signalsFor = (planned: PlannedProject, whole: WholePlan): Signal[] 
   const { today } = whole
   const { project, plan, issues } = planned
   const { startOn } = project
-  const signals: Signal[] = []
-  const shortage = shortageOf(planned, whole)
-  if (shortage) signals.push({ kind: 'short-of-time', ...shortage })
-  if (endsAfterPeriod(planned, today)) signals.push({ kind: 'ends-after-period' })
-  const wait = waitProblem(planned, whole)
-  if (wait) signals.push({ kind: 'waits', wait })
   const state = projectState(project, today)
+  const late = startOn !== null && state === 'active' ? dateSignal(startOn, planned, whole) : null
+  const signals: Signal[] = late ? [late] : []
+  const shortage = shortageOf(planned, whole)
+  if (shortage) {
+    signals.push({ kind: 'short-of-time', ...shortage })
+  }
+  if (isDueAfterPeriod(planned, today)) {
+    signals.push({ kind: 'ends-after-period' })
+  }
+  const wait = waitProblem(planned, whole)
+  if (wait) {
+    signals.push({ kind: 'waits', wait })
+  }
   const hasPeople = plan.personIds.length > 0
   if (isUnstaffed(planned) && (state === 'active' || (state === 'not-started' && hasPeople))) {
     signals.push({ kind: 'nobody-on-it' })
   }
-  if (startOn === null || state !== 'active') return signals
-
-  const late = dateSignal(startOn, planned, whole)
-  if (late) signals.unshift(late)
+  if (startOn === null || state !== 'active') {
+    return signals
+  }
 
   const quietDays = daysBetween(lastActivity(startOn, issues), today)
-  if (quietDays >= STALLED_AFTER_DAYS && !areAllDone(issues))
+  if (quietDays >= STALLED_AFTER_DAYS && !areAllDone(issues)) {
     signals.push({ kind: 'stalled', days: quietDays })
+  }
 
   // Other projects are broken down as they go, so new issues are expected there.
   if (plan.firmOn !== null) {
     const from = progressOn(issues, addDays(startOn, 1)).total
     const to = progressOn(issues, today).total
-    if (from > 0 && to >= from * (1 + SCOPE_GROWTH)) signals.push({ kind: 'scope-grew', from, to })
+    if (from > 0 && to >= from * (1 + SCOPE_GROWTH)) {
+      signals.push({ kind: 'scope-grew', from, to })
+    }
   }
 
   const blocked = issues.filter((issue) => currentStatus(issue) === 'blocked').length
-  if (blocked > 0) signals.push({ kind: 'blocked', issues: blocked })
+  if (blocked > 0) {
+    signals.push({ kind: 'blocked', issues: blocked })
+  }
   return signals
 }
 
@@ -128,14 +147,28 @@ export type Health =
 
 export const healthOf = (planned: PlannedProject, whole: WholePlan): Health => {
   const { project, issues } = planned
+  if (project.finishedOn !== null) {
+    return 'delivered'
+  }
   const signals = signalsFor(planned, whole)
-  if (project.finishedOn !== null) return 'delivered'
-  if (signals.some(({ kind }) => kind === 'likely-late')) return 'late'
-  if (signals.length > 0) return 'attention'
-  if (areAllDone(issues)) return 'all-done'
-  if (project.startOn === null) return 'unplanned'
-  if (project.dueOn === null) return 'undated'
-  if (projectState(project, whole.today) === 'not-started') return 'not-started'
+  if (signals.some(({ kind }) => kind === 'likely-late')) {
+    return 'late'
+  }
+  if (signals.length > 0) {
+    return 'attention'
+  }
+  if (areAllDone(issues)) {
+    return 'all-done'
+  }
+  if (project.startOn === null) {
+    return 'unplanned'
+  }
+  if (project.dueOn === null) {
+    return 'undated'
+  }
+  if (projectState(project, whole.today) === 'not-started') {
+    return 'not-started'
+  }
   return forecastFinish(project.startOn, issues, whole.today).kind === 'too-early'
     ? 'early'
     : 'on-track'
@@ -155,7 +188,9 @@ export const overviewOf = (period: Period, whole: WholePlan): Record<Health, num
     'on-track': 0,
   }
   for (const planned of whole.projects) {
-    if (planned.plan.periodId === period.id) found[healthOf(planned, whole)] += 1
+    if (planned.plan.periodId === period.id) {
+      found[healthOf(planned, whole)] += 1
+    }
   }
   return found
 }

@@ -1,5 +1,5 @@
 /** A list to choose one or more from, such as the people on a board. */
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { type KeyboardEvent, type ReactElement, useEffect, useId, useRef, useState } from 'react'
 import { focusSoon } from './route.ts'
 
 type Choice = { id: string; name: string }
@@ -21,7 +21,7 @@ export const Choices = ({
   chosen: readonly string[]
   /** `isMore` when the list was open and something in it had changed already. */
   onChoose: (ids: string[], isMore: boolean) => void
-}) => {
+}): ReactElement => {
   const id = useId()
   const [isOpen, setIsOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -29,19 +29,26 @@ export const Choices = ({
   const hasChangedRef = useRef(false)
   // The link follows a moment later, and someone who taps fast has chosen the next one by then.
   const [last, setLast] = useState({ asked, chosen: asked })
-  const isSame = last.asked.join() === asked.join()
-  if (!isSame) setLast({ asked, chosen: asked })
+  const isSame = last.asked.join(',') === asked.join(',')
+  if (!isSame) {
+    setLast({ asked, chosen: asked })
+  }
   const chosen = isSame ? last.chosen : asked
   const names = choices.filter((one) => chosen.includes(one.id)).map(({ name }) => name)
 
   const [first = all] = names
-  const said = names.length > 0 && countText ? countText(names.length) : first
+  const said = countText && names.length > 0 ? countText(names.length) : first
 
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen) {
+      return
+    }
     hasChangedRef.current = false
-    const closeOutside = ({ target }: Event) => {
-      if (!ref.current?.contains(target as Node)) setIsOpen(false)
+    const closeOutside = ({ target }: Event): void => {
+      const isInside = target instanceof Node && ref.current?.contains(target) === true
+      if (!isInside) {
+        setIsOpen(false)
+      }
     }
     document.addEventListener('pointerdown', closeOutside)
     document.addEventListener('focusin', closeOutside)
@@ -51,21 +58,25 @@ export const Choices = ({
     }
   }, [isOpen])
 
-  const choose = (ids: string[]) => {
-    if (ids.length === 0 && chosen.length === 0) return
+  const choose = (ids: string[]): void => {
+    if (ids.length === 0 && chosen.length === 0) {
+      return
+    }
     setLast({ asked, chosen: ids })
     onChoose(ids, hasChangedRef.current)
     hasChangedRef.current = true
   }
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && isOpen) {
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (isOpen && event.key === 'Escape') {
       event.preventDefault()
       setIsOpen(false)
       buttonRef.current?.focus()
       return
     }
     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
-    if (step === undefined) return
+    if (step === undefined) {
+      return
+    }
     event.preventDefault()
     setIsOpen(true)
     // The list may have to open first.
@@ -75,7 +86,7 @@ export const Choices = ({
       return boxes[Math.min(Math.max(place + step, 0), boxes.length - 1)] ?? null
     })
   }
-  const box = ({ id: key, name }: Choice, isOn: boolean, ids: string[]) => (
+  const box = ({ id: key, name }: Choice, isOn: boolean, ids: string[]): ReactElement => (
     <label key={key} className="check">
       <input
         type="checkbox"

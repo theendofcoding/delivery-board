@@ -1,11 +1,12 @@
 /** Where the issues come from. */
-import { useEffect, useState } from 'react'
+import { type ReactElement, useEffect, useState } from 'react'
 import type { PlannedProject, Source } from '../core/model.ts'
 import { projectState } from '../core/planning.ts'
+import { isNormalizedError, noThrow } from '../noThrow.ts'
 import { Finder } from './Finder.tsx'
 import { Dialog, goToNeighbor, hiddenNow, listOf, once, plural, tabFor } from './parts.tsx'
-import { focusSoon, HOME_HREF } from './route.ts'
-import type { Workspace } from './useWorkspace.ts'
+import { elementWithId, focusSoon, HOME_HREF } from './route.ts'
+import type { Outcome, Workspace } from './useWorkspace.ts'
 
 /** "2 repositories" */
 const countOf = ({ one, many }: Workspace['sourceStore'], count: number): string =>
@@ -16,10 +17,12 @@ export const sourcesText = ({ sources }: Workspace): string => {
   return lost === 0 ? 'Sources' : `Sources, ${lost} cannot be read`
 }
 
-const addSource = ({ sourceStore, run }: Workspace, source: Source) =>
-  run(() => sourceStore.add(source), {
-    text: `Added ${source.name}.`,
-    undo: () => run(() => sourceStore.remove(source.id)),
+const addSource = async ({ sourceStore, run }: Workspace, source: Source): Promise<Outcome> =>
+  run(async () => sourceStore.add(source), {
+    notice: {
+      text: `Added ${source.name}.`,
+      undo: async () => run(async () => sourceStore.remove(source.id)),
+    },
   })
 
 /** The teams with projects on a plan there that nobody can see now. */
@@ -37,7 +40,7 @@ const teamsMissing = (workspace: Workspace, { id }: Source): string[] => {
     .map(({ name }) => name)
 }
 
-const SourceFinder = ({ workspace }: { workspace: Workspace }) => {
+const SourceFinder = ({ workspace }: { workspace: Workspace }): ReactElement => {
   const { sources, removed, sourceStore } = workspace
   const { one, findBy, whenItFails } = sourceStore
   /** A tracker can need a moment to read all projects. */
@@ -45,20 +48,28 @@ const SourceFinder = ({ workspace }: { workspace: Workspace }) => {
   const [latest, setLatest] = useState<Source[] | 'failed' | null>(null)
   useEffect(() => {
     let isCurrent = true
-    const show = (next: Source[] | 'failed') => {
-      if (isCurrent) setLatest(next)
+    const show = (next: Source[] | 'failed'): void => {
+      if (isCurrent) {
+        setLatest(next)
+      }
     }
-    sourceStore.find('').then(show, (reason: unknown) => {
-      console.error(reason)
-      show('failed')
-    })
+    const findRecent = async (): Promise<void> => {
+      const found = await noThrow(async () => sourceStore.find(''))
+      if (isNormalizedError(found)) {
+        console.error(found.cause)
+        show('failed')
+        return
+      }
+      show(found)
+    }
+    void findRecent()
     return () => {
       isCurrent = false
     }
   }, [sourceStore])
-  const isChosen = ({ id }: Source) => sources.some((source) => source.id === id)
+  const isChosen = ({ id }: Source): boolean => sources.some((source) => source.id === id)
   const missing = removed.filter((source) => teamsMissing(workspace, source).length > 0)
-  const isMissing = ({ id }: Source) => missing.some((source) => source.id === id)
+  const isMissing = ({ id }: Source): boolean => missing.some((source) => source.id === id)
   return (
     <>
       <Finder
@@ -72,7 +83,7 @@ const SourceFinder = ({ workspace }: { workspace: Workspace }) => {
             : latest
         }
         suggestedTitle="Recent"
-        find={(text) => sourceStore.find(text)}
+        find={async (text) => sourceStore.find(text)}
         show={(source) => {
           const isAdded = isChosen(source)
           return {
@@ -122,9 +133,10 @@ const RemoveDialog = ({
   workspace: Workspace
   onRemove: () => void
   onClose: () => void
-}) => {
+}): ReactElement => {
   const { projects, teams, sourceStore, nameOf } = workspace
-  const people = [...new Set(planned.flatMap(({ plan }) => plan.personIds))].map(nameOf)
+  const personIds = new Set(planned.flatMap(({ plan }) => plan.personIds))
+  const people = [...personIds].map((personId) => nameOf(personId))
   const left = projects
     .filter(({ project }) => project.sourceId !== source.id)
     .flatMap(({ issues }) => issues)
@@ -177,7 +189,13 @@ const RemoveDialog = ({
 
 const removeId = ({ id }: Source): string => `remove-${id}`
 
-const SourceItem = ({ source, workspace }: { source: Source; workspace: Workspace }) => {
+const SourceItem = ({
+  source,
+  workspace,
+}: {
+  source: Source
+  workspace: Workspace
+}): ReactElement => {
   const { projects, teams, sourceStore, run, today } = workspace
   const { id, name, url, addPeopleUrl, isLost } = source
   const [isLeaving, setIsLeaving] = useState(false)
@@ -192,18 +210,23 @@ const SourceItem = ({ source, workspace }: { source: Source; workspace: Workspac
   const users = teams
     .filter((team) => planned.some(({ period }) => period?.teamId === team.id))
     .map((team) => team.name)
-  const remove = (button: HTMLElement) => {
+  const remove = (button: HTMLElement): void => {
     const goOn = goToNeighbor(button, 'source')
     setIsLeaving(true)
-    void run(() => sourceStore.remove(id), {
-      text:
-        count === 0
-          ? `Removed ${name}.`
-          : `Removed ${name}. Its ${count === 1 ? 'project is' : 'projects are'} hidden until you add it again.`,
-      undo: () => run(() => sourceStore.add(source)),
-    }).then((saved) => {
-      if (saved) goOn()
-      else setIsLeaving(false)
+    void run(async () => sourceStore.remove(id), {
+      notice: {
+        text:
+          count === 0
+            ? `Removed ${name}.`
+            : `Removed ${name}. Its ${count === 1 ? 'project is' : 'projects are'} hidden until you add it again.`,
+        undo: async () => run(async () => sourceStore.add(source)),
+      },
+    }).then((outcome) => {
+      if (outcome === 'saved') {
+        goOn()
+      } else {
+        setIsLeaving(false)
+      }
     })
   }
   return (
@@ -243,8 +266,11 @@ const SourceItem = ({ source, workspace }: { source: Source; workspace: Workspac
           id={removeId(source)}
           aria-label={`Remove ${name}`}
           onClick={once((button) => {
-            if (planned.length === 0) remove(button)
-            else setAsking(button)
+            if (planned.length === 0) {
+              remove(button)
+            } else {
+              setAsking(button)
+            }
           })}
         >
           Remove
@@ -270,7 +296,13 @@ const SourceItem = ({ source, workspace }: { source: Source; workspace: Workspac
 }
 
 /** One that was removed while teams have projects there: what the plan leads to when it hides some. */
-const RemovedItem = ({ source, workspace }: { source: Source; workspace: Workspace }) => {
+const RemovedItem = ({
+  source,
+  workspace,
+}: {
+  source: Source
+  workspace: Workspace
+}): ReactElement => {
   const [isAdding, setIsAdding] = useState(false)
   const teams = teamsMissing(workspace, source)
   return (
@@ -289,11 +321,16 @@ const RemovedItem = ({ source, workspace }: { source: Source; workspace: Workspa
           aria-label={`Add ${source.name} again`}
           onClick={once((button) => {
             setIsAdding(true)
-            void addSource(workspace, source).then((saved) => {
-              if (!saved) setIsAdding(false)
+            void addSource(workspace, source).then((outcome) => {
+              if (outcome !== 'saved') {
+                setIsAdding(false)
+                return
+              }
               // This button is gone, unless someone went on to something else.
-              else if ([button, document.body].includes(document.activeElement as HTMLElement))
-                focusSoon(() => document.getElementById(removeId(source)))
+              const { activeElement, body } = document
+              if (activeElement === button || activeElement === body) {
+                focusSoon(() => elementWithId(removeId(source)))
+              }
             })
           })}
         >
@@ -304,7 +341,7 @@ const RemovedItem = ({ source, workspace }: { source: Source; workspace: Workspa
   )
 }
 
-export const SourcesView = ({ workspace }: { workspace: Workspace }) => {
+export const SourcesView = ({ workspace }: { workspace: Workspace }): ReactElement => {
   const { sources, removed, sourceStore, teams } = workspace
   const missing = removed.filter((source) => teamsMissing(workspace, source).length > 0)
   return (
@@ -351,7 +388,7 @@ export const FirstSource = ({
 }: {
   workspace: Workspace
   sampleHref: string | null
-}) => {
+}): ReactElement => {
   const { howItWorks } = workspace.sourceStore
   const hasTeams = workspace.teams.length > 0
   useEffect(() => {

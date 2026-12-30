@@ -1,5 +1,5 @@
 /** The people on a team, its settings, and when each of them is away or on support. */
-import { addDays, isWithin, latest, type Day, type Span } from './day.ts'
+import { addDays, type Day, isWithin, latest, type Span } from './day.ts'
 import type { Member, Period, Team, Turn } from './model.ts'
 
 /** What a new team starts with. */
@@ -39,11 +39,12 @@ export const turnsOf = (personId: string, periods: readonly Period[]): Turn[] =>
  */
 export const supportOf = (personId: string, periods: readonly Period[]): Span[] =>
   turnsOf(personId, periods)
-    .toSorted((a, b) => a.from.localeCompare(b.from))
+    .toSorted((one, other) => one.from.localeCompare(other.from))
     .reduce<Span[]>((all, { from, to }) => {
       const last = all.at(-1)
-      if (!last || from > addDays(last.to, 1)) return [...all, { from, to }]
-      return [...all.slice(0, -1), { from: last.from, to: latest(last.to, to) }]
+      return !last || from > addDays(last.to, 1)
+        ? [...all, { from, to }]
+        : [...all.slice(0, -1), { from: last.from, to: latest(last.to, to) }]
     }, [])
 
 export const isInOneOf = (spans: readonly Span[], day: Day): boolean =>

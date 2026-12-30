@@ -1,7 +1,9 @@
 /** The description and the comments of a project or an issue, which both have the same. */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { formatMoment } from '../core/day.ts'
 import type { Comment, Issue, Project, Team } from '../core/model.ts'
+import { isNormalizedError, noThrow } from '../noThrow.ts'
+import type { NewImage, Tracker } from '../ports.ts'
 import {
   commentKey,
   descriptionKey,
@@ -19,8 +21,7 @@ import { useFocusAfter } from './parts.tsx'
 import { Face, PersonCard, type Shown } from './PersonCard.tsx'
 import { focusSoon, issueHref, parseRoute, projectHref, slugFor } from './route.ts'
 import { TextEditor } from './TextEditor.tsx'
-import type { NewImage, Tracker } from '../ports.ts'
-import type { Notice, Workspace } from './useWorkspace.ts'
+import { noChange, type Notice, type Outcome, type Workspace } from './useWorkspace.ts'
 
 export type Kind = 'project' | 'issue'
 
@@ -39,7 +40,7 @@ const ONE_MINUTE = 60_000
 /** Private images have an address that lasts five minutes in GitHub. */
 const STILL_VALID = 4 * ONE_MINUTE
 const hasSameImages = (one: Details, other: Details): boolean => {
-  const imagesOf = ({ imageUrls }: Details) => JSON.stringify(Object.keys(imageUrls))
+  const imagesOf = ({ imageUrls }: Details): string => JSON.stringify(Object.keys(imageUrls))
   return imagesOf(one) === imagesOf(other)
 }
 const NO_IMAGES: Record<string, string> = {}
@@ -49,11 +50,19 @@ const lastLoaded = new WeakMap<Workspace['tracker'], Map<string, Loaded>>()
 
 const openDetails = new Set<() => Promise<unknown>>()
 const reload = async (): Promise<void> => {
-  await Promise.all([...openDetails].map((load) => load()))
+  await Promise.all([...openDetails].map(async (load) => load()))
+}
+
+type Answer = 'loaded' | 'failed'
+
+type LatestDetails = {
+  details: Loaded | null
+  hasFailed: boolean
+  showOlder: () => Promise<Answer>
 }
 
 /** The comments, and where the images are. Someone else can write one meanwhile. */
-const useDetails = (id: string, { tracker }: Workspace) => {
+const useDetails = (id: string, { tracker }: Workspace): LatestDetails => {
   const [details, setDetails] = useState<Loaded | null>(() => {
     const last = lastLoaded.get(tracker)?.get(id)
     return last && performance.now() - last.at < STILL_VALID ? last : null
@@ -63,40 +72,46 @@ const useDetails = (id: string, { tracker }: Workspace) => {
   const countRef = useRef(FIRST)
   /** How many times it started to load. Only the last one counts. */
   const loadsRef = useRef(0)
-  const load = useCallback(async (): Promise<boolean> => {
+  const load = useCallback(async (): Promise<Answer> => {
     loadsRef.current += 1
     const current = loadsRef.current
     const askedAt = performance.now()
     const shown = lastLoaded.get(tracker)?.get(id)?.comments ?? []
     countRef.current = Math.max(countRef.current, shown.length)
-    try {
-      let loaded = await tracker.loadDetails(id, countRef.current)
+    const loaded = await noThrow(async () => {
+      const newest = await tracker.loadDetails(id, countRef.current)
       // A few new ones can push out the oldest that shows, which someone can be editing. After many,
       // its draft waits among the older ones.
-      const from = shown.findIndex((one) => one.id === loaded.comments[0]?.id)
-      if (from > 0) {
-        countRef.current += from
-        loaded = await tracker.loadDetails(id, countRef.current)
+      const from = shown.findIndex((one) => one.id === newest.comments[0]?.id)
+      if (from <= 0) {
+        return newest
       }
-      if (current !== loadsRef.current) return true
-      const next = { ...loaded, askedAt, at: performance.now() }
-      lastLoaded.set(tracker, (lastLoaded.get(tracker) ?? new Map<string, Loaded>()).set(id, next))
-      // Another address loads an image again, so it only changes when it has to.
-      setDetails((last) =>
-        last && next.at - last.at < STILL_VALID && hasSameImages(last, next)
-          ? { ...next, imageUrls: last.imageUrls, at: last.at }
-          : next,
-      )
-      return true
-    } catch (reason) {
-      console.error(reason)
+      countRef.current += from
+      return tracker.loadDetails(id, countRef.current)
+    })
+    if (isNormalizedError(loaded)) {
+      console.error(loaded.cause)
       setHasFailed(true)
-      return false
+      return 'failed'
     }
+    if (current !== loadsRef.current) {
+      return 'loaded'
+    }
+    const next = { ...loaded, askedAt, at: performance.now() }
+    lastLoaded.set(tracker, (lastLoaded.get(tracker) ?? new Map<string, Loaded>()).set(id, next))
+    // Another address loads an image again, so it only changes when it has to.
+    setDetails((last) =>
+      last && next.at - last.at < STILL_VALID && hasSameImages(last, next)
+        ? { ...next, imageUrls: last.imageUrls, at: last.at }
+        : next,
+    )
+    return 'loaded'
   }, [tracker, id])
   useEffect(() => {
-    const look = () => {
-      if (document.visibilityState !== 'hidden') void load()
+    const look = (): void => {
+      if (document.visibilityState !== 'hidden') {
+        void load()
+      }
     }
     look()
     const timer = setInterval(look, ONE_MINUTE)
@@ -113,30 +128,32 @@ const useDetails = (id: string, { tracker }: Workspace) => {
       openDetails.delete(load)
     }
   }, [load])
-  const showOlder = async () => {
+  const showOlder = async (): Promise<Answer> => {
     const before = countRef.current
     countRef.current += MORE
-    const isLoaded = await load()
-    if (!isLoaded) countRef.current = before
-    return isLoaded
+    const answer = await load()
+    if (answer === 'failed') {
+      countRef.current = before
+    }
+    return answer
   }
   return { details, hasFailed, showOlder }
 }
 
 /** Cancel takes no second question, so there is a way back. */
 const sayLost = (run: Workspace['run'], text: string, bringBack: () => void): void => {
-  const undo = () => {
+  const undo = async (): Promise<Outcome> => {
     bringBack()
-    return run(() => Promise.resolve())
+    return run(noChange)
   }
-  void run(() => Promise.resolve(), { text, undo })
+  void run(noChange, { notice: { text, undo } })
 }
 
 /**
  * Whether a text that is not saved takes the focus when its screen opens. The page of a project is
  * about more than its texts, so there it waits for someone to go to it.
  */
-const takesFocus = (kind: Kind): boolean => kind === 'issue'
+const shouldFocus = (kind: Kind): boolean => kind === 'issue'
 /** An issue can be above the page of its project, which has the same fields. */
 const fieldOf = (kind: Kind, field: 'comment' | 'description' | 'edit'): string =>
   kind === 'issue' ? field : `project-${field}`
@@ -150,7 +167,7 @@ const Shortened = ({
   kind: Kind
   startsOpen: boolean
   children: ReactNode
-}) => (kind === 'project' ? <Fold startsOpen={startsOpen}>{children}</Fold> : children)
+}): ReactNode => (kind === 'project' ? <Fold startsOpen={startsOpen}>{children}</Fold> : children)
 
 const Description = ({
   kind,
@@ -173,20 +190,20 @@ const Description = ({
   /** Whether it is known where the images are. An editor does not look again. */
   isReady: boolean
   onLeft: () => void
-}) => {
+}): ReactElement => {
   const { tracker, run } = workspace
   const draftKey = descriptionKey(id)
-  const save = (next: string, images?: readonly NewImage[]) =>
+  const save = async (next: string, images?: readonly NewImage[]): Promise<void> =>
     kind === 'project'
       ? tracker.updateProject(id, { description: next }, images)
       : tracker.updateIssue(id, { description: next }, images)
   const [isEditing, setIsEditing] = useState(() => draftOf(draftKey) !== undefined)
-  const [isFocused, setIsFocused] = useState(() => takesFocus(kind))
-  const edit = () => {
+  const [isFocused, setIsFocused] = useState(() => shouldFocus(kind))
+  const edit = (): void => {
     setIsFocused(true)
     setIsEditing(true)
   }
-  const close = () => {
+  const close = (): void => {
     setIsEditing(false)
   }
   const isOpen = isEditing && (isReady || !hasImages(description))
@@ -217,24 +234,26 @@ const Description = ({
           onLeft={onLeft}
           onCancel={(lost) => {
             close()
-            if (lost !== null)
+            if (lost !== null) {
               sayLost(run, 'Discarded your change to the description.', () => {
                 keepDraft(draftKey, lost, description)
                 edit()
               })
+            }
           }}
-          onSave={(next, images) => {
-            return run(() => save(next, images), {
-              text: `Changed the description of “${title}”.`,
-              undo: () => run(() => save(description)),
-            }).then(async (isSaved) => {
-              if (isSaved) {
-                // Until then, a new image has no address here.
-                await reload()
-                close()
-              }
-              return isSaved
+          onSave={async (next, images) => {
+            const outcome = await run(async () => save(next, images), {
+              notice: {
+                text: `Changed the description of “${title}”.`,
+                undo: async () => run(async () => save(description)),
+              },
             })
+            if (outcome === 'saved') {
+              // Until then, a new image has no address here.
+              await reload()
+              close()
+            }
+            return outcome
           }}
         />
       ) : description === '' ? (
@@ -251,7 +270,7 @@ const Description = ({
             onCheck={(index, isChecked) => {
               // It shows at once, and the next check starts from there.
               const next = withChecked(description, index, isChecked)
-              void run(() => save(next), undefined, { id, description: next })
+              void run(async () => save(next), { expected: { id, description: next } })
             }}
           />
         </Shortened>
@@ -283,24 +302,24 @@ const OneComment = ({
   workspace: Workspace
   imageUrls: Record<string, string>
   tagged: readonly string[]
-}) => {
+}): ReactElement => {
   const { today, tracker, run } = workspace
   const draftKey = editKey(ownerId, id)
   const text = useLatest(draftKey, { text: loadedText, askedAt })
   const [isEditing, setIsEditing] = useState(() => draftOf(draftKey) !== undefined)
-  const [isFocused, setIsFocused] = useState(() => takesFocus(kind))
-  const edit = () => {
+  const [isFocused, setIsFocused] = useState(() => shouldFocus(kind))
+  const edit = (): void => {
     setIsFocused(true)
     setIsEditing(true)
   }
-  const close = () => {
+  const close = (): void => {
     setIsEditing(false)
   }
-  const save = async (next: string, notice?: Notice) => {
+  const save = async (next: string, notice?: Notice): Promise<Outcome> => {
     const finish = showChange(draftKey, next)
-    const isSaved = await run(() => tracker.updateComment(ownerId, id, next), notice)
-    finish(isSaved)
-    return isSaved
+    const outcome = await run(async () => tracker.updateComment(ownerId, id, next), { notice })
+    finish(outcome === 'saved')
+    return outcome
   }
   const ref = useFocusAfter<HTMLLIElement>(isEditing, '.issue-heading .quiet')
   return (
@@ -348,20 +367,21 @@ const OneComment = ({
           onLeft={onLeft}
           onCancel={(lost) => {
             close()
-            if (lost !== null)
+            if (lost !== null) {
               sayLost(run, 'Discarded your change to the comment.', () => {
                 keepDraft(draftKey, lost, text)
                 edit()
               })
+            }
           }}
           onSave={async (next) => {
-            const isSaved = await save(next, { text: 'Changed your comment.' })
-            if (isSaved) {
+            const outcome = await save(next, { text: 'Changed your comment.' })
+            if (outcome === 'saved') {
               close()
               // It can have an image now that is somewhere else already.
               void reload()
             }
-            return isSaved
+            return outcome
           }}
         />
       ) : (
@@ -384,7 +404,13 @@ const OneComment = ({
 }
 
 /** Asks for the comments from before the ones that show. */
-const Older = ({ count, onShow }: { count: number; onShow: () => Promise<boolean> }) => {
+const Older = ({
+  count,
+  onShow,
+}: {
+  count: number
+  onShow: () => Promise<Answer>
+}): ReactElement => {
   const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle')
   const ref = useRef<HTMLButtonElement>(null)
   return (
@@ -394,14 +420,22 @@ const Older = ({ count, onShow }: { count: number; onShow: () => Promise<boolean
       className="quiet older"
       aria-disabled={state === 'loading'}
       onClick={() => {
-        if (state === 'loading') return
+        if (state === 'loading') {
+          return
+        }
         setState('loading')
         const last = ref.current?.previousElementSibling?.lastElementChild
-        void onShow().then((isLoaded) => {
-          setState(isLoaded ? 'idle' : 'failed')
+        void onShow().then((answer) => {
+          if (answer === 'failed') {
+            setState('failed')
+            return
+          }
+          setState('idle')
           // Someone who reads with the keyboard goes on with the first one that is new.
-          const next = () => last?.nextElementSibling as HTMLElement | null
-          if (isLoaded) focusSoon(next)
+          focusSoon(() => {
+            const next = last?.nextElementSibling
+            return next instanceof HTMLElement ? next : null
+          })
         })
       }}
     >
@@ -429,14 +463,14 @@ export const Texts = ({
   team: Team
   workspace: Workspace
   children?: ReactNode
-}) => {
+}): ReactElement => {
   const { tracker, run } = workspace
   const { id, title } = of
   const { details, hasFailed, showOlder } = useDetails(id, workspace)
   const imageUrls = details?.imageUrls ?? NO_IMAGES
   const tagged = details?.tagged ?? NOBODY_TAGGED
   const [person, setPerson] = useState<Shown | null>(null)
-  const showPerson = (handle: string, source: HTMLElement) => {
+  const showPerson = (handle: string, source: HTMLElement): void => {
     // Without any work here, only the comments know their name.
     const comment = details?.comments.find(({ authorHandle }) => authorHandle === handle)
     setPerson({ handle, name: comment?.author ?? handle, source })
@@ -444,18 +478,20 @@ export const Texts = ({
   // Someone who wants more room, or comes back, writes on. Each round is an editor of its own.
   const [writing, setWriting] = useState(() => ({
     round: 0,
-    isFocused: takesFocus(kind) && draftOf(commentKey(id)) !== undefined,
+    isFocused: shouldFocus(kind) && draftOf(commentKey(id)) !== undefined,
   }))
-  const writeAgain = (isFocused: boolean) => {
+  const writeAgain = (isFocused: boolean): void => {
     setWriting(({ round }) => ({ round: round + 1, isFocused }))
   }
   const commentsRef = useRef<HTMLElement>(null)
 
-  const remind = () => {
+  const remind = (): void => {
     // From the dialog to the page, it is still the same issue.
-    const route = parseRoute(window.location.hash)
-    if (route.view === kind && route.slug === slugFor(id)) return
-    const what: { text: string; field?: string } | null =
+    const route = parseRoute(globalThis.location.hash)
+    if (route.view === kind && route.slug === slugFor(id)) {
+      return
+    }
+    const what: { text: string; field: string } | null =
       draftOf(commentKey(id)) !== undefined
         ? { text: `Your comment on “${title}” is not sent yet.`, field: fieldOf(kind, 'comment') }
         : draftOf(descriptionKey(id)) !== undefined
@@ -469,13 +505,17 @@ export const Texts = ({
                 field: fieldOf(kind, 'edit'),
               }
             : null
-    if (what === null) return
-    void run(() => Promise.resolve(), {
-      text: what.text,
-      link: {
-        text: `Open ${kind}`,
-        href: kind === 'issue' ? issueHref(id) : projectHref(id),
-        ...(what.field && { field: what.field }),
+    if (what === null) {
+      return
+    }
+    void run(noChange, {
+      notice: {
+        text: what.text,
+        link: {
+          text: `Open ${kind}`,
+          href: kind === 'issue' ? issueHref(id) : projectHref(id),
+          field: what.field,
+        },
       },
     })
   }
@@ -483,7 +523,7 @@ export const Texts = ({
   useEffect(() => {
     remindRef.current = remind
   })
-  const remindNow = () => {
+  const remindNow = (): void => {
     remindRef.current()
   }
   useEffect(
@@ -534,20 +574,22 @@ export const Texts = ({
             // Its button is gone now.
             commentsRef.current?.focus({ preventScroll: true })
             writeAgain(false)
-            if (lost !== null)
+            if (lost !== null) {
               sayLost(run, 'Discarded your comment.', () => {
                 const next = draftOf(commentKey(id))
                 keepDraft(commentKey(id), next === undefined ? lost : `${lost}\n\n${next}`)
                 writeAgain(true)
               })
+            }
           }}
-          onSave={(text, images) =>
-            run(() => tracker.addComment(id, text, images)).then(async (isSaved) => {
-              // It is still in the editor until it is below it.
-              if (isSaved) await reload()
-              return isSaved
-            })
-          }
+          onSave={async (text, images) => {
+            const outcome = await run(async () => tracker.addComment(id, text, images))
+            // It is still in the editor until it is below it.
+            if (outcome === 'saved') {
+              await reload()
+            }
+            return outcome
+          }}
         />
         {/* The newest one comes first, because that is what most people come for. */}
         {details === null && (

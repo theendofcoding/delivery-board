@@ -1,12 +1,13 @@
 /** Moving the bars of the timeline: with a mouse or a pen, or with the arrow keys. */
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react'
 import { busyDays } from '../core/calendar.ts'
 import { daysBetween, formatDay, type Span } from '../core/day.ts'
 import type { Period, PlannedProject, WholePlan } from '../core/model.ts'
-import { moveProject, type Move, type Moved } from '../core/moving.ts'
+import { type Move, type Moved, moveProject } from '../core/moving.ts'
 import { choiceOf, isSameChoice, withChoice } from '../core/schedule.ts'
 import { isUndo, listOf, planText, startedText } from './parts.tsx'
-import { sideEffects, saveChoice } from './planChanges.ts'
+import { saveChoice, sideEffects } from './planChanges.ts'
+import { elementWithId } from './route.ts'
 import type { Workspace } from './useWorkspace.ts'
 
 /** The row that a bar is in: a person, nobody yet, or `undefined` when rows are not people. */
@@ -30,15 +31,20 @@ export type Draft = Moved & {
   isSaving: boolean
 }
 
-type Grab = {
-  projectId: string
-  row: Row
-  part: Move['part']
-  x: number
-  daysPerPixel: number
-  /** From the end that is held to the edge of the timeline, when that end is beyond it. */
-  hiddenDays: number
-  hasMoved: boolean
+type BarHandlers = {
+  onPointerDown: (event: PointerEvent<HTMLElement>) => void
+  onPointerMove: (event: PointerEvent<HTMLElement>) => void
+  onPointerUp: () => void
+  onPointerCancel: () => void
+  onClick: (event: { preventDefault: () => void }) => void
+  onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
+  onBlur: () => void
+}
+
+export type BarDrag = {
+  draft: Draft | null
+  /** What makes a bar movable. `shown` is the span it covers, also when the project has no dates yet. */
+  handlersFor: (planned: PlannedProject, shown: Span, row: Row) => BarHandlers
 }
 
 /** Less than this is a click with an unsteady hand. */
@@ -59,29 +65,47 @@ const withMoved = (planned: PlannedProject, { to, suggested }: Moved): PlannedPr
 export const barId = (row: Row, projectId: string): string => `bar ${row ?? 'none'} ${projectId}`
 
 /** `rows` are the people of the rows, from top to bottom, for the up and down keys. */
-export const useBarDrag = (workspace: Workspace, period: Period, rows: readonly Row[] = []) => {
+export const useBarDrag = (
+  workspace: Workspace,
+  period: Period,
+  rows: readonly Row[] = [],
+): BarDrag => {
+  type Grab = {
+    projectId: string
+    row: Row
+    part: Move['part']
+    x: number
+    daysPerPixel: number
+    /** From the end that is held to the edge of the timeline, when that end is beyond it. */
+    hiddenDays: number
+    hasMoved: boolean
+  }
   const { projects, periods, today, nameOf, run } = workspace
   const [draft, setDraft] = useState<Draft | null>(null)
   const grabRef = useRef<Grab | null>(null)
   const wasDraggedRef = useRef(false)
   const whole: WholePlan = { projects, periods, today }
 
-  const cancel = () => {
+  const cancel = (): void => {
     grabRef.current = null
     setDraft(null)
   }
 
   const isMovable = draft !== null && !draft.isSaving
   useEffect(() => {
-    if (!isMovable) return
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+    if (!isMovable) {
+      return
+    }
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== 'Escape') {
+        return
+      }
       grabRef.current = null
       setDraft(null)
     }
-    window.addEventListener('keydown', onKey)
+    globalThis.addEventListener('keydown', onKey)
     return () => {
-      window.removeEventListener('keydown', onKey)
+      globalThis.removeEventListener('keydown', onKey)
     }
   }, [isMovable])
 
@@ -89,17 +113,19 @@ export const useBarDrag = (workspace: Workspace, period: Period, rows: readonly 
     planned: PlannedProject,
     shown: Span,
     steps: Steps,
-    row: Row,
-    isKeyboard: boolean,
+    { row, isKeyboard }: { row: Row; isKeyboard: boolean },
   ): Draft => {
     const { person } = steps
     const spanOf = (now: Moved): Span => {
       const { startOn, dueOn } = now.to
       const from = startOn ?? shown.from
       // An overdue project is shown up to today, so its end stays there until it gets another one.
-      if (dueOn !== null && dueOn === planned.project.dueOn) return { from, to: shown.to }
+      const isEndSame = dueOn !== null && dueOn === planned.project.dueOn
       // Without an end date, the end follows from the duration.
-      return { from, to: dueOn ?? busyDays(withMoved(planned, now), whole)?.to ?? shown.to }
+      const to = isEndSame
+        ? shown.to
+        : (dueOn ?? busyDays(withMoved(planned, now), whole)?.to ?? shown.to)
+      return { from, to }
     }
     const bar: Move = { part: 'bar', days: steps.bar, ...(person && { person }) }
     let moved = moveProject(planned, shown, bar, whole)
@@ -122,8 +148,12 @@ export const useBarDrag = (workspace: Workspace, period: Period, rows: readonly 
     }
   }
 
-  const commit = async (planned: PlannedProject, next: Draft, keepsFocus = false) => {
-    const { id, title } = planned.project
+  const commit = async (
+    planned: PlannedProject,
+    next: Draft,
+    shouldKeepFocus = false,
+  ): Promise<void> => {
+    const { project } = planned
     const { suggested, firmOn } = planned.plan
     const from = choiceOf(planned)
     const { to } = next
@@ -132,8 +162,9 @@ export const useBarDrag = (workspace: Workspace, period: Period, rows: readonly 
       setDraft(null)
       return
     }
-    const people = to.personIds.length === 0 ? 'nobody' : listOf(to.personIds.map(nameOf))
-    const isSamePeople = from.personIds.join() === to.personIds.join()
+    const people =
+      to.personIds.length === 0 ? 'nobody' : listOf(to.personIds.map((id) => nameOf(id)))
+    const isSamePeople = from.personIds.join(',') === to.personIds.join(',')
     const parts = [planText(to, today), isSamePeople ? '' : `with ${people}`].filter(
       (one) => one !== '',
     )
@@ -147,40 +178,50 @@ export const useBarDrag = (workspace: Workspace, period: Period, rows: readonly 
     // The bar stays where it was dropped until the save is done.
     const saving = { ...next, isSaving: true }
     setDraft(saving)
-    await run(() => saveChoice(workspace, planned, { from, to, suggested: next.suggested }), {
-      text: `“${title}” is now ${parts.join(', ')}.${started === '' ? '' : ` It ${started}.`}${before}${isTooLate ? ` It ends after ${period.name}.` : ''}${tooMany}`,
-      undo: () => run(() => saveChoice(workspace, planned, { from: to, to: from, suggested })),
+    await run(async () => saveChoice(workspace, planned, { from, to, suggested: next.suggested }), {
+      notice: {
+        text: `“${project.title}” is now ${parts.join(', ')}.${started === '' ? '' : ` It ${started}.`}${before}${isTooLate ? ` It ends after ${period.name}.` : ''}${tooMany}`,
+        undo: async () =>
+          run(async () => saveChoice(workspace, planned, { from: to, to: from, suggested })),
+      },
     })
     // Someone can already be moving another one.
     setDraft((now) => (now === saving ? null : now))
-    if (keepsFocus) {
+    if (shouldKeepFocus) {
       // The bar can be in another row now, where it is a new element.
-      setTimeout(() => document.getElementById(barId(next.toRow, id))?.focus())
+      setTimeout(() => elementWithId(barId(next.toRow, project.id))?.focus())
     }
   }
 
-  const rowAt = (x: number, y: number, row: Row): Row => {
-    if (row === undefined) return undefined
+  const rowAt = ({ clientX, clientY }: PointerEvent, row: Row): Row => {
+    if (row === undefined) {
+      return undefined
+    }
     // The last message goes away with the first move. Until then, it can cover the row.
     const found = document
-      .elementsFromPoint(x, y)
+      .elementsFromPoint(clientX, clientY)
       .map((one) => one.closest<HTMLElement>('[data-row]')?.dataset.row)
       .find((one) => one !== undefined)
-    if (found === undefined) return row
+    if (found === undefined) {
+      return row
+    }
     return found === '' ? null : found
   }
 
-  /** What makes a bar movable. `shown` is the span it covers, also when the project has no dates yet. */
-  const handlersFor = (planned: PlannedProject, shown: Span, row: Row) => {
+  const handlersFor: BarDrag['handlersFor'] = (planned, shown, row) => {
     const { id } = planned.project
     const own = draft?.projectId === id && draft.fromRow === row ? draft : null
 
-    const grab = (event: PointerEvent<HTMLElement>, part: Move['part']) => {
+    const grab = (event: PointerEvent<HTMLElement>, part: Move['part']): void => {
       wasDraggedRef.current = false
       // A finger scrolls the page. On a phone, the page of the project has the dates.
-      if (event.pointerType === 'touch' || event.button !== 0 || draft?.isSaving) return
+      if (event.pointerType === 'touch' || event.button !== 0 || draft?.isSaving === true) {
+        return
+      }
       const track = event.currentTarget.closest('.track')
-      if (!track) return
+      if (!track) {
+        return
+      }
       const days = daysBetween(period.startOn, period.endOn) + 1
       event.currentTarget.setPointerCapture(event.pointerId)
       const daysPerPixel = days / track.getBoundingClientRect().width
@@ -189,29 +230,38 @@ export const useBarDrag = (workspace: Workspace, period: Period, rows: readonly 
         start: Math.max(daysBetween(shown.from, period.startOn), 0),
         end: Math.min(daysBetween(shown.to, period.endOn), 0),
       }[part]
-      const x = event.clientX
-      grabRef.current = { projectId: id, row, part, x, daysPerPixel, hiddenDays, hasMoved: false }
+      grabRef.current = {
+        projectId: id,
+        row,
+        part,
+        x: event.clientX,
+        daysPerPixel,
+        hiddenDays,
+        hasMoved: false,
+      }
     }
 
-    const step = (event: KeyboardEvent<HTMLElement>) => {
-      if (own?.isKeyboard && !own.isSaving && isUndo(event)) {
+    const step = (event: KeyboardEvent<HTMLElement>): void => {
+      if (own?.isKeyboard === true && !own.isSaving && isUndo(event)) {
         // It takes back this move, not the one saved before it.
         event.preventDefault()
         event.stopPropagation()
         cancel()
         return
       }
-      if (event.ctrlKey || event.metaKey || draft?.isSaving) return
-      const now = own?.steps ?? NO_STEPS
-      const nowRow = own ? own.toRow : row
-      // Always from where it is saved, so that the keys end up where a mouse does.
-      const next = (steps: Partial<Steps>): Draft =>
-        draftFor(planned, shown, { ...now, ...steps }, row, true)
-      if (event.key === 'Enter' && own) {
+      if (event.ctrlKey || event.metaKey || draft?.isSaving === true) {
+        return
+      }
+      if (own && event.key === 'Enter') {
         event.preventDefault()
         void commit(planned, own, true)
         return
       }
+      const now = own?.steps ?? NO_STEPS
+      const nowRow = own ? own.toRow : row
+      // Always from where it is saved, so that the keys end up where a mouse does.
+      const next = (steps: Partial<Steps>): Draft =>
+        draftFor(planned, shown, { ...now, ...steps }, { row, isKeyboard: true })
       const side = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
       if (side !== undefined) {
         event.preventDefault()
@@ -224,27 +274,42 @@ export const useBarDrag = (workspace: Workspace, period: Period, rows: readonly 
         return
       }
       const updown = { ArrowUp: -1, ArrowDown: 1 }[event.key]
-      if (updown === undefined || nowRow === undefined) return
+      if (updown === undefined || nowRow === undefined) {
+        return
+      }
       event.preventDefault()
       const to = rows[rows.indexOf(nowRow) + updown]
-      if (to !== undefined) setDraft(next({ person: { from: row ?? null, to } }))
+      if (to !== undefined) {
+        setDraft(next({ person: { from: row ?? null, to } }))
+      }
     }
 
     return {
-      onPointerDown: (event: PointerEvent<HTMLElement>) => {
-        const edge = event.target instanceof Element && event.target.closest('.pull')
-        if (edge) grab(event, edge.classList.contains('start') ? 'start' : 'end')
-        else grab(event, 'bar')
+      onPointerDown: (event) => {
+        const edge = event.target instanceof Element ? event.target.closest('.pull') : null
+        if (edge) {
+          grab(event, edge.classList.contains('start') ? 'start' : 'end')
+        } else {
+          grab(event, 'bar')
+        }
       },
-      onPointerMove: (event: PointerEvent<HTMLElement>) => {
+      onPointerMove: (event) => {
         const held = grabRef.current
-        if (held?.projectId !== id || held.row !== row) return
+        if (held?.projectId !== id || held.row !== row) {
+          return
+        }
         const distance = event.clientX - held.x
-        const toRow = held.part === 'bar' ? rowAt(event.clientX, event.clientY, row) : row
-        if (!held.hasMoved && Math.abs(distance) < MIN_PIXELS && toRow === row) return
+        const toRow = held.part === 'bar' ? rowAt(event, row) : row
+        if (toRow === row && !held.hasMoved && Math.abs(distance) < MIN_PIXELS) {
+          return
+        }
         held.hasMoved = true
-        if (event.clientY < SCROLL_ZONE) window.scrollBy(0, -SCROLL_ZONE / 4)
-        if (event.clientY > window.innerHeight - SCROLL_ZONE) window.scrollBy(0, SCROLL_ZONE / 4)
+        if (event.clientY < SCROLL_ZONE) {
+          window.scrollBy(0, -SCROLL_ZONE / 4)
+        }
+        if (event.clientY > window.innerHeight - SCROLL_ZONE) {
+          window.scrollBy(0, SCROLL_ZONE / 4)
+        }
         wasDraggedRef.current = true
         const isStraight = toRow !== row && Math.abs(distance) < SIDEWAYS_PIXELS
         const moved = isStraight ? 0 : Math.round(distance * held.daysPerPixel)
@@ -253,32 +318,39 @@ export const useBarDrag = (workspace: Workspace, period: Period, rows: readonly 
         const person =
           row === undefined || toRow === undefined ? {} : { person: { from: row, to: toRow } }
         const steps = { ...NO_STEPS, [held.part]: days, ...person }
-        setDraft(draftFor(planned, shown, steps, row, false))
+        setDraft(draftFor(planned, shown, steps, { row, isKeyboard: false }))
       },
       onPointerUp: () => {
         const isHeld = grabRef.current !== null
         grabRef.current = null
-        if (!isHeld || !own || own.isKeyboard) return
+        if (!isHeld || !own || own.isKeyboard) {
+          return
+        }
         const { bar, start, end } = own.steps
         // Without this, a project without dates would get the ones where its bar waits.
-        if (bar === 0 && start === 0 && end === 0 && own.toRow === own.fromRow) cancel()
-        else void commit(planned, own)
+        if (bar === 0 && start === 0 && end === 0 && own.toRow === own.fromRow) {
+          cancel()
+        } else {
+          void commit(planned, own)
+        }
       },
       onPointerCancel: cancel,
-      onClick: (event: { preventDefault: () => void }) => {
+      onClick: (event) => {
         // Letting go after a drag also counts as a click.
-        if (wasDraggedRef.current) event.preventDefault()
+        if (wasDraggedRef.current) {
+          event.preventDefault()
+        }
         wasDraggedRef.current = false
       },
       onKeyDown: step,
       // Like a field, it saves when someone leaves it.
       onBlur: () => {
-        if (own?.isKeyboard && !own.isSaving) void commit(planned, own)
+        if (own?.isKeyboard === true && !own.isSaving) {
+          void commit(planned, own)
+        }
       },
     }
   }
 
   return { draft, handlersFor }
 }
-
-export type BarDrag = ReturnType<typeof useBarDrag>
