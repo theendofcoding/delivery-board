@@ -1,28 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import { busyDays, commitmentsOf } from './calendar.ts'
-import type { Period, PlannedProject, Issue, Project, WholePlan } from './model.ts'
-import { healthOf, overviewOf, signalsFor } from './signals.ts'
+import type { Span } from './day.ts'
+import type { Issue, Period, PlannedProject, Project, WholePlan } from './model.ts'
+import type { Forecast } from './progress.ts'
+import { type Health, healthOf, overviewOf, type Signal, signalsFor } from './signals.ts'
 import {
   addedLately,
+  bufferStartsOn,
   endToOffer,
   expectedFinish,
-  finishAsPlanned,
-  finishOf,
   findGaps,
   findOverload,
+  finishAsPlanned,
+  finishOf,
   fullDuring,
+  type Overload,
   runningInto,
   shortageOf,
   undatedProjects,
-  bufferStartsOn,
 } from './staffing.ts'
 import { defaultMember } from './team.ts'
 import { inDays, period, planned, TODAY, wholePlan } from './testing.ts'
 
 describe('gaps', () => {
-  const find = (projects: PlannedProject[], own = period(), today = TODAY) =>
+  const find = (projects: PlannedProject[], own = period(), today = TODAY): Span | null =>
     findGaps('ana', own, wholePlan(own, projects, { today }))[0] ?? null
-  const gap = (...projects: PlannedProject[]) => find(projects)
+  const gap = (...projects: PlannedProject[]): Span | null => find(projects)
 
   it('finds no gap when a project without an end date is under way', () => {
     expect(gap(planned({ startOn: inDays(-5) }))).toBeNull()
@@ -31,22 +34,22 @@ describe('gaps', () => {
   it('stops a project without an end date at the end of its own period', () => {
     const next = period({ id: 'next', startOn: inDays(70), endOn: inDays(100) })
     const open = planned({})
-    expect(find([open], next)).toEqual({ from: inDays(70), to: inDays(100) })
+    expect(find([open], next)).toStrictEqual({ from: inDays(70), to: inDays(100) })
   })
 
   it('finds the days after the last project', () => {
-    expect(gap(planned({ dueOn: inDays(20) }))).toEqual({ from: inDays(21), to: inDays(69) })
+    expect(gap(planned({ dueOn: inDays(20) }))).toStrictEqual({ from: inDays(21), to: inDays(69) })
   })
 
   it('ignores fewer than 7 days at the end of the period', () => {
     expect(gap(planned({ dueOn: inDays(63) }))).toBeNull()
-    expect(gap(planned({ dueOn: inDays(62) }))).toEqual({ from: inDays(63), to: inDays(69) })
+    expect(gap(planned({ dueOn: inDays(62) }))).toStrictEqual({ from: inDays(63), to: inDays(69) })
   })
 
   it('still shows someone who is free today in the last days of a period', () => {
     const today = inDays(65)
-    const at = (...projects: PlannedProject[]) => find(projects, period(), today)
-    expect(at()).toEqual({ from: today, to: inDays(69) })
+    const at = (...projects: PlannedProject[]): Span | null => find(projects, period(), today)
+    expect(at()).toStrictEqual({ from: today, to: inDays(69) })
     expect(at(planned({ dueOn: inDays(66) }))).toBeNull()
     const next = period({ id: 'next', startOn: inDays(70), endOn: inDays(139) })
     expect(at({ ...planned({ startOn: inDays(71) }), period: next })).toBeNull()
@@ -57,16 +60,16 @@ describe('gaps', () => {
   it('finds the time before and after someone is off', () => {
     const timeOff = [{ from: inDays(20), to: inDays(30) }]
     const own = period({ members: [{ ...defaultMember('ana'), timeOff }] })
-    expect(findGaps('ana', own, wholePlan(own, [planned({ dueOn: inDays(5) })]))).toEqual([
+    expect(findGaps('ana', own, wholePlan(own, [planned({ dueOn: inDays(5) })]))).toStrictEqual([
       { from: inDays(6), to: inDays(19) },
       { from: inDays(31), to: inDays(69) },
     ])
   })
 
   it('ignores fewer than 7 days between two projects', () => {
-    const next = (days: number) => planned({ startOn: inDays(days) })
+    const next = (days: number): PlannedProject => planned({ startOn: inDays(days) })
     expect(gap(planned({ dueOn: inDays(10) }), next(17))).toBeNull()
-    expect(gap(planned({ dueOn: inDays(10) }), next(18))).toEqual({
+    expect(gap(planned({ dueOn: inDays(10) }), next(18))).toStrictEqual({
       from: inDays(11),
       to: inDays(17),
     })
@@ -74,10 +77,10 @@ describe('gaps', () => {
 
   it('does not count projects of others, delivered, in the backlog, or without a start date', () => {
     const wholePeriod = { from: TODAY, to: inDays(69) }
-    expect(gap(planned({}, { personIds: ['tom'] }))).toEqual(wholePeriod)
-    expect(gap(planned({ startOn: inDays(-9), finishedOn: inDays(-1) }))).toEqual(wholePeriod)
-    expect(gap(planned({ startOn: null }))).toEqual(wholePeriod)
-    expect(gap(planned({}, {}, null))).toEqual(wholePeriod)
+    expect(gap(planned({}, { personIds: ['tom'] }))).toStrictEqual(wholePeriod)
+    expect(gap(planned({ startOn: inDays(-9), finishedOn: inDays(-1) }))).toStrictEqual(wholePeriod)
+    expect(gap(planned({ startOn: null }))).toStrictEqual(wholePeriod)
+    expect(gap(planned({}, {}, null))).toStrictEqual(wholePeriod)
   })
 
   it('knows about projects that only miss a start date', () => {
@@ -91,7 +94,7 @@ describe('gaps', () => {
   })
 
   it('keeps people busy today on an overdue project, and not after', () => {
-    expect(gap(planned({ startOn: inDays(-9), dueOn: inDays(-2) }))).toEqual({
+    expect(gap(planned({ startOn: inDays(-9), dueOn: inDays(-2) }))).toStrictEqual({
       from: inDays(1),
       to: inDays(69),
     })
@@ -99,7 +102,7 @@ describe('gaps', () => {
 
   it('looks at a future period from its first day', () => {
     const future = period({ startOn: inDays(70), endOn: inDays(100) })
-    expect(find([], future)).toEqual({ from: inDays(70), to: inDays(100) })
+    expect(find([], future)).toStrictEqual({ from: inDays(70), to: inDays(100) })
     const over = period({ startOn: inDays(-70), endOn: inDays(-1) })
     expect(find([], over)).toBeNull()
   })
@@ -109,7 +112,7 @@ describe('gaps', () => {
       members: [{ ...defaultMember('ana'), timeOff: [{ from: inDays(14), to: inDays(40) }] }],
       turns: [{ from: inDays(41), to: inDays(54), personIds: ['ana'] }],
     })
-    expect(find([planned({ dueOn: inDays(13) })], own)).toEqual({
+    expect(find([planned({ dueOn: inDays(13) })], own)).toStrictEqual({
       from: inDays(55),
       to: inDays(69),
     })
@@ -123,15 +126,15 @@ describe('gaps', () => {
 })
 
 describe('too much at once', () => {
-  const overload = (own: Period, ...projects: PlannedProject[]) =>
+  const overload = (own: Period, ...projects: PlannedProject[]): Overload | null =>
     findOverload('ana', own, wholePlan(own, projects))
   const three = [planned(), planned(), planned({ startOn: inDays(9) })]
 
   it('finds the first working day with more projects than their number', () => {
-    expect(overload(period(), ...three)).toEqual({ on: inDays(9), projects: 3, limit: 2 })
+    expect(overload(period(), ...three)).toStrictEqual({ on: inDays(9), projects: 3, limit: 2 })
     expect(overload(period({ projectsAtOnce: 3 }), ...three)).toBeNull()
     const ana = { ...defaultMember('ana'), projectsAtOnce: 1 }
-    expect(overload(period({ members: [ana] }), ...three)).toEqual({
+    expect(overload(period({ members: [ana] }), ...three)).toStrictEqual({
       on: TODAY,
       projects: 2,
       limit: 1,
@@ -158,19 +161,24 @@ describe('too much at once', () => {
 
 describe('time a project needs', () => {
   const friday = inDays(4)
-  const inPeriod = (project: PlannedProject, own = period()) => {
+  const inPeriod = (
+    project: PlannedProject,
+    own = period(),
+  ): { first: PlannedProject; whole: WholePlan } => {
     const whole = wholePlan(own, [project])
     const [first] = whole.projects
-    if (!first) throw new Error('No project')
+    if (!first) {
+      throw new Error('No project')
+    }
     return { first, whole }
   }
   /** How many weeks are missing. */
-  const short = (project: PlannedProject, own?: Period) => {
+  const short = (project: PlannedProject, own?: Period): number => {
     const { first, whole } = inPeriod(project, own)
     const shortage = shortageOf(first, whole)
     return shortage ? shortage.needs - shortage.has : 0
   }
-  const offer = (project: PlannedProject, own?: Period) => {
+  const offer = (project: PlannedProject, own?: Period): string | null => {
     const { first, whole } = inPeriod(project, own)
     return endToOffer(first, whole)
   }
@@ -185,7 +193,7 @@ describe('time a project needs', () => {
   it('leaves out the days when everyone on it is off', () => {
     const timeOff = [{ from: TODAY, to: friday }]
     const own = period({ members: [{ ...defaultMember('ana'), timeOff }, defaultMember('tom')] })
-    const project = (personIds: string[]) =>
+    const project = (personIds: string[]): PlannedProject =>
       planned({ dueOn: inDays(11) }, { durationWeeks: 2, personIds })
     expect(short(project(['ana']), own)).toBe(1)
     expect(short(project(['ana', 'tom']), own)).toBe(0)
@@ -225,28 +233,28 @@ describe('time a project needs', () => {
     // Three weeks later than it needs to end, the buffer is still only the last part.
     const long = planned({ dueOn: inDays(38) }, { durationWeeks: 1 })
     const roomy = wholePlan(period({ bufferShare: 0.2 }), [long])
-    expect(roomy.projects.map((one) => bufferStartsOn(one, roomy))).toEqual([inDays(38)])
+    expect(roomy.projects.map((one) => bufferStartsOn(one, roomy))).toStrictEqual([inDays(38)])
   })
 
   it('leaves out the days that support takes, but only for the lowest projects in the list', () => {
     const turns = [{ from: inDays(7), to: inDays(13), personIds: ['ana'] }]
     /** The ends offered for two weeks of work, for projects in this order. */
-    const offers = (projectsAtOnce: number, ...ranks: number[]) => {
+    const offers = (projectsAtOnce: number, ...ranks: number[]): (string | null)[] => {
       const own = period({ projectsAtOnce, turns })
       const projects = ranks.map((rank) => planned({}, { rank, durationWeeks: 2 }))
       const whole = wholePlan(own, projects)
       const ends = whole.projects.map((one) => endToOffer(one, whole))
       // Without an end date, that is also how long it keeps its people busy.
-      expect(commitmentsOf(whole).map(({ to }) => to)).toEqual(ends)
-      expect(whole.projects.map((one) => busyDays(one, whole)?.to)).toEqual(ends)
+      expect(commitmentsOf(whole).map(({ to }) => to)).toStrictEqual(ends)
+      expect(whole.projects.map((one) => busyDays(one, whole)?.to)).toStrictEqual(ends)
       return ends
     }
     const [on, paused] = [inDays(11), inDays(18)]
-    expect(offers(1, 1)).toEqual([paused])
-    expect(offers(2, 1)).toEqual([on])
-    expect(offers(2, 1, 2)).toEqual([on, paused])
-    expect(offers(2, 2, 1)).toEqual([paused, on])
-    expect(offers(2, 3, 1, 2)).toEqual([paused, on, paused])
+    expect(offers(1, 1)).toStrictEqual([paused])
+    expect(offers(2, 1)).toStrictEqual([on])
+    expect(offers(2, 1, 2)).toStrictEqual([on, paused])
+    expect(offers(2, 2, 1)).toStrictEqual([paused, on])
+    expect(offers(2, 3, 1, 2)).toStrictEqual([paused, on, paused])
 
     // A firm date does not move, so it is short of the time that support takes.
     const firm = { rank: 2, durationWeeks: 2, firmOn: TODAY }
@@ -254,7 +262,7 @@ describe('time a project needs', () => {
       planned({}, { rank: 1 }),
       planned({ dueOn: on }, firm),
     ])
-    expect(both.projects.map((one) => signalsFor(one, both))).toEqual([
+    expect(both.projects.map((one) => signalsFor(one, both))).toStrictEqual([
       [],
       [{ kind: 'short-of-time', needs: 2, has: 1, isOff: false, isOnSupport: true }],
     ])
@@ -265,7 +273,7 @@ describe('time a project needs', () => {
     const old = planned({}, { rank: 9, durationWeeks: 2 }, before)
     const now = planned({}, { rank: 1, durationWeeks: 2 })
     const whole = wholePlan(own, [old, now], { periods: [before, own] })
-    expect(whole.projects.map((one) => endToOffer(one, whole))).toEqual([on, paused])
+    expect(whole.projects.map((one) => endToOffer(one, whole))).toStrictEqual([on, paused])
   })
 })
 
@@ -276,16 +284,18 @@ describe('who has room', () => {
     const next = planned({ startOn: inDays(1) }, { personIds: [] })
     const whole = wholePlan(own, [busy, next])
     const [first, second] = whole.projects
-    if (!first || !second) throw new Error('No projects')
-    expect(fullDuring('ana', second, whole)).toEqual([
+    if (!first || !second) {
+      throw new Error('No projects')
+    }
+    expect(fullDuring('ana', second, whole)).toStrictEqual([
       { from: inDays(1), to: inDays(9), isWithSupport: false },
     ])
-    expect(fullDuring('ana', first, whole)).toEqual([])
+    expect(fullDuring('ana', first, whole)).toStrictEqual([])
     // Without dates, someone who is full later is not free either.
     const undated = planned({ startOn: null }, { personIds: [] })
     const soon = planned({ startOn: inDays(3), dueOn: inDays(9) }, { personIds: ['ana'] })
     const plan = wholePlan(own, [soon, undated])
-    expect(plan.projects.map((one) => fullDuring('ana', one, plan))).toEqual([
+    expect(plan.projects.map((one) => fullDuring('ana', one, plan))).toStrictEqual([
       [],
       [{ from: inDays(3), to: inDays(9), isWithSupport: false }],
     ])
@@ -305,28 +315,28 @@ describe('who has room', () => {
     expect(row.projects[2] && fullDuring('ana', row.projects[2], row)[0]?.to).toBe(inDays(10))
     // A support turn takes the place of one project.
     const turns = [{ from: TODAY, to: inDays(13), personIds: ['ana'] }]
-    const team = (projectsAtOnce: number) =>
+    const team = (projectsAtOnce: number): WholePlan =>
       wholePlan(period({ projectsAtOnce, turns }), [
         planned({ dueOn: inDays(4) }),
         planned({ dueOn: inDays(20) }, { personIds: [] }),
       ])
-    const during = (whole: WholePlan) =>
-      whole.projects[1] && fullDuring('ana', whole.projects[1], whole)
-    expect(during(team(3))).toEqual([])
-    expect(during(team(2))).toEqual([{ from: TODAY, to: inDays(4), isWithSupport: true }])
-    expect(during(team(1))).toEqual([{ from: TODAY, to: inDays(13), isWithSupport: true }])
+    const during = (subject: WholePlan): (Span & { isWithSupport: boolean })[] | undefined =>
+      subject.projects[1] && fullDuring('ana', subject.projects[1], subject)
+    expect(during(team(3))).toStrictEqual([])
+    expect(during(team(2))).toStrictEqual([{ from: TODAY, to: inDays(4), isWithSupport: true }])
+    expect(during(team(1))).toStrictEqual([{ from: TODAY, to: inDays(13), isWithSupport: true }])
     // Less than a week in between is not room, and more is.
-    const two = (from: number) =>
+    const two = (from: number): WholePlan =>
       wholePlan(own, [
         planned({ startOn: TODAY, dueOn: inDays(3) }, { personIds: ['ana'] }),
         planned({ startOn: inDays(from), dueOn: inDays(30) }, { personIds: ['ana'] }),
         planned({ dueOn: inDays(40) }, { personIds: [] }),
       ])
-    const spansOf = (whole: WholePlan) =>
-      whole.projects[2] &&
-      fullDuring('ana', whole.projects[2], whole).map(({ from, to }) => [from, to])
-    expect(spansOf(two(8))).toEqual([[TODAY, inDays(30)]])
-    expect(spansOf(two(14))).toEqual([
+    const spansOf = (subject: WholePlan): string[][] | undefined =>
+      subject.projects[2] &&
+      fullDuring('ana', subject.projects[2], subject).map(({ from, to }) => [from, to])
+    expect(spansOf(two(8))).toStrictEqual([[TODAY, inDays(30)]])
+    expect(spansOf(two(14))).toStrictEqual([
       [TODAY, inDays(3)],
       [inDays(14), inDays(30)],
     ])
@@ -345,9 +355,9 @@ describe('does the period hold', () => {
       planned({ dueOn: TODAY, finishedOn: TODAY }),
       planned({ dueOn: TODAY }, {}, null),
     ]
-    const count = (all: PlannedProject[], today = TODAY) =>
+    const count = (all: PlannedProject[], today = TODAY): Record<Health, number> =>
       overviewOf(own, wholePlan(own, all, { today }))
-    expect(count(projects)).toEqual({
+    expect(count(projects)).toStrictEqual({
       delivered: 1,
       late: 1,
       attention: 1,
@@ -369,16 +379,16 @@ describe('does the period hold', () => {
     const own = period({ startOn: inDays(14) })
     const now = period({ id: 'now', endOn: inDays(13) })
     const running = planned({ dueOn: inDays(20) }, {}, now)
-    const find = (projects: PlannedProject[], today = TODAY) =>
+    const find = (projects: PlannedProject[], today = TODAY): string[] =>
       runningInto(own, { ...wholePlan(own, projects), today }).map(({ project }) => project.id)
-    expect(find([running, planned({ dueOn: inDays(13) }, {}, now), planned({}, {}, own)])).toEqual([
-      running.project.id,
-    ])
+    expect(
+      find([running, planned({ dueOn: inDays(13) }, {}, now), planned({}, {}, own)]),
+    ).toStrictEqual([running.project.id])
     expect(
       find([planned({ dueOn: inDays(20) }, {}, period({ id: 'x', teamId: 'other' }))]),
-    ).toEqual([])
+    ).toStrictEqual([])
     // Once its period is over, it is in the list of what was not finished.
-    expect(find([running], inDays(14))).toEqual([])
+    expect(find([running], inDays(14))).toStrictEqual([])
   })
 
   it('offers no end that the pace so far cannot reach', () => {
@@ -396,7 +406,7 @@ describe('does the period hold', () => {
       createdAt: '',
       statusChanges: isDone ? [{ on: inDays(-10), to: 'done' }] : [],
     })
-    const offer = (left: number, durationWeeks = 4, dueOn: string | null = null) => {
+    const offer = (left: number, durationWeeks = 4, dueOn: string | null = null): string | null => {
       const project = planned({ startOn: inDays(-20), dueOn }, { durationWeeks }, own)
       const issues = Array.from({ length: 3 + left }, (_, index) => issue(`T${index}`, index < 3))
       return endToOffer({ ...project, issues }, wholePlan(own, [project]))
@@ -413,7 +423,7 @@ describe('does the period hold', () => {
     const own = period()
     const project = planned({ startOn: inDays(60), dueOn: inDays(74) }, { durationWeeks: 4 })
     const [first] = wholePlan(own, [project]).projects
-    expect(first && signalsFor(first, wholePlan(own, []))).toEqual([
+    expect(first && signalsFor(first, wholePlan(own, []))).toStrictEqual([
       { kind: 'short-of-time', needs: 4, has: 2.2, isOff: false, isOnSupport: false },
       { kind: 'ends-after-period' },
     ])
@@ -421,20 +431,20 @@ describe('does the period hold', () => {
 
   it('notices an active project with nobody on it', () => {
     const own = period()
-    const kinds = (personIds: string[]) =>
+    const kinds = (personIds: string[]): Signal[] =>
       signalsFor(planned({}, { personIds }, own), wholePlan(own, []))
-    expect(kinds(['guest'])).toEqual([{ kind: 'nobody-on-it' }])
-    expect(kinds(['tom'])).toEqual([])
+    expect(kinds(['guest'])).toStrictEqual([{ kind: 'nobody-on-it' }])
+    expect(kinds(['tom'])).toStrictEqual([])
     // Before it starts, only when there was someone, who left.
-    const coming = (personIds: string[]) =>
+    const coming = (personIds: string[]): Signal[] =>
       signalsFor(
         planned({ startOn: inDays(9) }, { personIds }, own),
         wholePlan(own, [], { today: TODAY }),
       )
-    expect(coming(['guest'])).toEqual([{ kind: 'nobody-on-it' }])
-    expect(coming([])).toEqual([])
+    expect(coming(['guest'])).toStrictEqual([{ kind: 'nobody-on-it' }])
+    expect(coming([])).toStrictEqual([])
     const empty = period({ members: [] })
-    expect(signalsFor(planned({}, {}, empty), wholePlan(empty, []))).toEqual([])
+    expect(signalsFor(planned({}, {}, empty), wholePlan(empty, []))).toStrictEqual([])
   })
 })
 
@@ -453,7 +463,7 @@ describe('expected finish', () => {
     createdAt: '',
     statusChanges: index < 4 ? [{ on: inDays(-7 * index - 1), to: 'done' }] : [],
   }))
-  const finish = (own: Period, others: PlannedProject[] = []) => {
+  const finish = (own: Period, others: PlannedProject[] = []): Forecast & { health: Health } => {
     const one = planned(
       { startOn: inDays(-28), dueOn: inDays(28) },
       { rank: 9, personIds: ['ana'] },
@@ -470,13 +480,13 @@ describe('expected finish', () => {
     const late = { ...planned({ startOn: inDays(-28), dueOn: inDays(14) }, {}, own), issues }
     const later = planned({ startOn: inDays(16), dueOn: inDays(25) }, { personIds: ['tom'] })
     const whole = wholePlan(own, [late, later])
-    expect(fullDuring('tom', late, whole)).toEqual([
+    expect(fullDuring('tom', late, whole)).toStrictEqual([
       { from: inDays(16), to: inDays(25), isWithSupport: false },
     ])
   })
 
   it('is later when nobody can work on it, so it is not on track anymore', () => {
-    expect(finish(period())).toEqual({
+    expect(finish(period())).toStrictEqual({
       kind: 'range',
       earliest: inDays(28),
       latest: inDays(28),
@@ -514,7 +524,7 @@ describe('the finish as planned', () => {
     project: Partial<PlannedProject['project']>,
     durationWeeks: number | null,
     own: Period = period(),
-  ) => {
+  ): string | null => {
     const issues = [0, 1, 2, 3].map((index) => issue(index, index === 0))
     const one = { ...planned(project, { durationWeeks }, own), issues }
     return finishAsPlanned(one, wholePlan(own, [one]))
@@ -560,7 +570,7 @@ describe('issues that were added lately', () => {
     statusChanges: done === undefined ? [] : [{ on: inDays(done), to: 'done' }],
   })
   const whole = wholePlan(period(), [])
-  const project = (issues: Issue[], fields: Partial<Project> = {}) => ({
+  const project = (issues: Issue[], fields: Partial<Project> = {}): PlannedProject => ({
     ...planned({ startOn: inDays(-20), ...fields }, { durationWeeks: 4 }),
     issues,
   })
@@ -569,12 +579,12 @@ describe('issues that were added lately', () => {
 
   it('says when the project would be finished without them', () => {
     const now = project([...old, known(-13), known(0)])
-    expect(finishOf(now, whole)).toEqual({
+    expect(finishOf(now, whole)).toStrictEqual({
       kind: 'range',
       earliest: inDays(20),
       latest: inDays(28),
     })
-    expect(addedLately(now, whole)).toEqual({
+    expect(addedLately(now, whole)).toStrictEqual({
       issues: 2,
       without: { kind: 'range', earliest: inDays(10), latest: inDays(14) },
     })

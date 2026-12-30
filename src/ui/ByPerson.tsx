@@ -1,12 +1,11 @@
 /** The plan, grouped by person: who does what, and when. */
-import { Fragment, type ReactNode } from 'react'
-import { addDays, formatDay, latest, type Day, type Span } from '../core/day.ts'
+import { Fragment, type ReactElement, type ReactNode } from 'react'
+import { addDays, type Day, formatDay, latest, type Span } from '../core/day.ts'
 import type { Period, PlannedProject } from '../core/model.ts'
 import { leftToOthers } from '../core/schedule.ts'
 import { findGaps, findOverload, overrunOf, undatedProjects } from '../core/staffing.ts'
 import { isAway } from '../core/support.ts'
 import { projectLimit, timeOffOf, turnsOf } from '../core/team.ts'
-import { barText, DraftBar, ProjectBar, placeOf, BarTip, type Place } from './ProjectBar.tsx'
 import {
   hiddenFor,
   hiddenIn,
@@ -17,8 +16,9 @@ import {
   plural,
   spanText,
 } from './parts.tsx'
-import { MemberDialog } from './TeamDialogs.tsx'
+import { barText, BarTip, DraftBar, type Place, placeOf, ProjectBar } from './ProjectBar.tsx'
 import { projectHref } from './route.ts'
+import { MemberDialog } from './TeamDialogs.tsx'
 import { positionIn, spanIn, TodayLine } from './timeline.tsx'
 import type { BarDrag } from './useBarDrag.ts'
 import { useDialog } from './useDialog.ts'
@@ -59,7 +59,7 @@ const LineName = ({
   from: Day
   top: string
   period: Period
-}) => {
+}): ReactElement => {
   return (
     // The bar has the same name and link for screen readers and the keyboard.
     <span className="line-name" aria-hidden="true" style={{ top }}>
@@ -75,6 +75,18 @@ const LineName = ({
   )
 }
 
+const awayStints = (
+  kind: 'support' | 'off',
+  spans: readonly Span[],
+): Omit<Stint, 'lane' | 'second'>[] =>
+  spans.map(({ from, to }, index) => ({
+    from,
+    to,
+    key: `${kind} ${index}`,
+    name: kind === 'support' ? 'Support' : 'Off',
+    what: { kind },
+  }))
+
 /** What fills a row in the period, stacked so that nothing covers anything else. */
 const stintsOf = (
   personId: string | null,
@@ -86,18 +98,12 @@ const stintsOf = (
   const work = projects.flatMap((planned) => {
     const place = placeOf(planned, period, workspace)
     const { from, to } = place ?? {}
-    if (!place || from === undefined || to === undefined) return []
+    if (!place || from === undefined || to === undefined) {
+      return []
+    }
     const name = barText(planned, period, personId, workspace)
-    return [{ from, to, key: planned.project.id, name, what: { planned, place } }]
+    return { from, to, key: planned.project.id, name, what: { planned, place } }
   })
-  const other = (kind: 'support' | 'off', spans: readonly Span[]) =>
-    spans.map(({ from, to }, index) => ({
-      from,
-      to,
-      key: `${kind} ${index}`,
-      name: kind === 'support' ? 'Support' : 'Off',
-      what: { kind },
-    }))
   const laneEnds: Day[] = []
   let second = 0
   return [
@@ -105,17 +111,19 @@ const stintsOf = (
     ...(personId === null
       ? []
       : [
-          ...other('support', turnsOf(personId, periods)),
-          ...other('off', timeOffOf(personId, periods)),
+          ...awayStints('support', turnsOf(personId, periods)),
+          ...awayStints('off', timeOffOf(personId, periods)),
         ]),
   ]
     .filter(({ from, to }) => from <= period.endOn && to >= period.startOn)
-    .toSorted((a, b) => a.from.localeCompare(b.from))
+    .toSorted((one, other) => one.from.localeCompare(other.from))
     .map((stint) => {
       const free = laneEnds.findIndex((end) => end < stint.from)
       const lane = free === -1 ? laneEnds.length : free
       laneEnds[lane] = stint.to
-      if (stint.name.length > ONE_LINE) second += 1
+      if (stint.name.length > ONE_LINE) {
+        second += 1
+      }
       return { ...stint, lane, second }
     })
 }
@@ -149,7 +157,7 @@ const Row = ({
   children: ReactNode
   projects: readonly PlannedProject[]
   gaps?: readonly Span[]
-}) => {
+}): ReactElement => {
   const { today } = workspace
   const { draft } = drag
   const stints = stintsOf(personId, projects, period, workspace)
@@ -205,8 +213,8 @@ const Row = ({
         {gaps?.map(({ from, to }) => (
           <span key={from} className="gap" aria-hidden="true" style={spanIn(period, from, to)} />
         ))}
-        {stints.map(({ key, name, what, from, to, lane, second }, line) => {
-          const top = topOf(lane, line, second)
+        {stints.map(({ key, name, what, from, to, ...stint }, line) => {
+          const top = topOf(stint.lane, line, stint.second)
           if ('planned' in what) {
             const { planned } = what
             return (
@@ -249,7 +257,11 @@ const Row = ({
 type Room = { text: string; isUrgent: boolean }
 
 /** The person's projects that go on for longer than the plan says, up to when. */
-export const lateProjects = (personId: string, period: Period, workspace: Workspace) =>
+export const lateProjects = (
+  personId: string,
+  period: Period,
+  workspace: Workspace,
+): { id: string; expected: string | null; text: string }[] =>
   workspace.projects
     .filter(({ plan }) => plan.personIds.includes(personId))
     .flatMap((one) => overrunOf(one, workspace) ?? [])
@@ -280,12 +292,13 @@ const roomOf = (personId: string, period: Period, workspace: Workspace): Room[] 
     room.push({ text: overloadText(overload, today), isUrgent: true })
   }
   const hidden = period.endOn < today ? 0 : hiddenFor(personId, workspace)
-  if (hidden > 0)
+  if (hidden > 0) {
     room.push({
       text: hiddenText(hidden),
       isUrgent: false,
     })
-  if ((gap ?? hidden > 0) && undated > 0) {
+  }
+  if (undated > 0 && (gap !== undefined || hidden > 0)) {
     room.push({
       text: `On ${plural(undated, 'project')} without a start date`,
       isUrgent: false,
@@ -304,11 +317,16 @@ const roomOf = (personId: string, period: Period, workspace: Workspace): Room[] 
     const isInGap = gap !== undefined && (expected === null || expected >= gap.from)
     room.push({ text: isInGap ? `But ${text}` : text, isUrgent: true })
   }
-  for (const one of projects.filter(({ plan }) => plan.personIds.includes(personId))) {
+  for (const one of projects) {
+    if (!one.plan.personIds.includes(personId)) {
+      continue
+    }
     const spans = leftToOthers(personId, one, workspace).filter(
       ({ from, to }) => from <= period.endOn && to >= period.startOn,
     )
-    if (spans.length === 0) continue
+    if (spans.length === 0) {
+      continue
+    }
     const when = listOf(spans.map((span) => spanText(span, today)))
     room.push({
       text: `No time for “${one.project.title}” ${when}, because of support`,
@@ -317,14 +335,17 @@ const roomOf = (personId: string, period: Period, workspace: Workspace): Room[] 
   }
   const off = timeOffOf(personId, workspace.periods).filter(({ to }) => to >= today)
   for (const turn of turnsOf(personId, workspace.periods)) {
-    if (turn.to < latest(today, period.startOn) || turn.from > period.endOn) continue
-    const during = off.filter(({ from, to }) => from <= turn.to && to >= turn.from)
-    const rest = { from: latest(turn.from, today), to: turn.to }
-    if (isAway(personId, rest, workspace.periods, turn)) {
-      const days = listOf(during.map((span) => spanText(span, today)))
-      const text = `Off ${days}, during their support turn ${spanText(turn, today)}`
-      room.push({ text, isUrgent: true })
+    if (turn.to < latest(today, period.startOn) || turn.from > period.endOn) {
+      continue
     }
+    const rest = { from: latest(turn.from, today), to: turn.to }
+    if (!isAway(personId, rest, workspace.periods, turn)) {
+      continue
+    }
+    const during = off.filter(({ from, to }) => from <= turn.to && to >= turn.from)
+    const days = listOf(during.map((span) => spanText(span, today)))
+    const text = `Off ${days}, during their support turn ${spanText(turn, today)}`
+    room.push({ text, isUrgent: true })
   }
   return room
 }
@@ -337,7 +358,7 @@ const PersonRow = ({
   personId: string
   /** Only for someone on the team. */
   onEdit?: () => void
-}) => {
+}): ReactElement => {
   const isOnTeam = onEdit !== undefined
   const { period, workspace } = shared
   const { projects, nameOf } = workspace
@@ -375,10 +396,12 @@ export const overloadedIn = (period: Period, workspace: Workspace): string[] =>
 
 export const gapSummary = (workspace: Workspace, period: Period): string => {
   const { projects, today } = workspace
-  if (period.endOn < today) return ''
+  if (period.endOn < today) {
+    return ''
+  }
   const free = period.team.members.flatMap(({ personId }) => {
     const [gap] = gapsOf(personId, period, workspace)
-    return gap ? [{ gap, isWaiting: undatedProjects(personId, projects, period) > 0 }] : []
+    return gap ? { gap, isWaiting: undatedProjects(personId, projects, period) > 0 } : []
   })
   const overloaded = overloadedIn(period, workspace).length
   const waiting = free.filter(({ isWaiting }) => isWaiting).length
@@ -402,7 +425,10 @@ export const gapSummary = (workspace: Workspace, period: Period): string => {
 }
 
 /** The people with a row: the team, and anyone else who works on a project of this period. */
-export const peopleIn = (period: Period, projects: readonly PlannedProject[]) => {
+export const peopleIn = (
+  period: Period,
+  projects: readonly PlannedProject[],
+): { team: string[]; others: string[] } => {
   const team = period.team.members.map(({ personId }) => personId)
   const others = projects
     .filter(({ plan }) => plan.periodId === period.id)
@@ -411,7 +437,7 @@ export const peopleIn = (period: Period, projects: readonly PlannedProject[]) =>
   return { team, others: [...new Set(others)] }
 }
 
-export const ByPerson = (shared: Shared) => {
+export const ByPerson = (shared: Shared): ReactElement => {
   const { period, workspace } = shared
   const { projects } = workspace
   const { team, others } = peopleIn(period, projects)

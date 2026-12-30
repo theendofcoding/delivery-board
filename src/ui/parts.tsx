@@ -1,46 +1,49 @@
 /** Small pieces that more than one screen uses. */
 import {
-  useEffect,
+  type ComponentProps,
   createContext,
+  type MouseEvent,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
   use,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
-  type ComponentProps,
-  type MouseEvent,
-  type ReactNode,
 } from 'react'
-import { formatDay, isWithin, type Day, type Span } from '../core/day.ts'
+import { type Day, formatDay, isWithin, type Span } from '../core/day.ts'
 import {
   currentStatus,
-  shortName,
-  STATUS_LABELS,
-  type Project,
-  type ProjectPlan,
+  type Issue,
   type Period,
   type PeriodLength,
   type Person,
   type PlannedProject,
+  type Project,
+  type ProjectPlan,
+  shortName,
   type Source,
+  STATUS_LABELS,
   type Team,
-  type Issue,
 } from '../core/model.ts'
 import type { Progress } from '../core/progress.ts'
 import type { Signal } from '../core/signals.ts'
-import type { Wait } from '../core/waiting.ts'
-import { supportOf, timeOffOf } from '../core/team.ts'
 import type { Finish, Overload, Shortage } from '../core/staffing.ts'
+import { supportOf, timeOffOf } from '../core/team.ts'
+import type { Wait } from '../core/waiting.ts'
+import { Icon } from './Icon.tsx'
 import {
+  fieldNamed,
   focusNext,
   focusSoon,
   goBackToSuggestion,
-  SOURCES_HREF,
-  leaveField,
-  teamHref,
   issuesHref,
+  leaveField,
+  SOURCES_HREF,
+  teamHref,
 } from './route.ts'
-import { Icon } from './Icon.tsx'
 import type { Workspace } from './useWorkspace.ts'
 
 const round = (value: number): number => Math.round(value * 10) / 10
@@ -76,7 +79,7 @@ export const sentence = (text: string): string => text.charAt(0).toUpperCase() +
 export const listOf = (names: readonly string[]): string => new Intl.ListFormat('en').format(names)
 
 export const peopleText = (personIds: readonly string[], nameOf: (id: string) => string): string =>
-  personIds.length === 0 ? 'Nobody on it' : listOf(personIds.map(nameOf))
+  personIds.length === 0 ? 'Nobody on it' : listOf(personIds.map((id) => nameOf(id)))
 
 export const spanText = ({ from, to }: Span, today: Day): string =>
   from === to ? formatDay(from, today) : `${formatDay(from, today)} to ${formatDay(to, today)}`
@@ -87,7 +90,8 @@ export const awayToday = (
   periods: readonly Period[],
   today: Day,
 ): string | null => {
-  const now = (spans: readonly Span[]) => spans.find((one) => isWithin(today, one))
+  const now = (spans: readonly Span[]): Span | undefined =>
+    spans.find((one) => isWithin(today, one))
   const off = now(timeOffOf(personId, periods))
   const span = off ?? now(supportOf(personId, periods))
   return span ? `${off ? 'off' : 'on support'} until ${formatDay(span.to, today)}` : null
@@ -98,8 +102,12 @@ export const planText = (
   { startOn, dueOn }: { startOn: Day | null; dueOn: Day | null },
   today: Day,
 ): string => {
-  if (startOn !== null && dueOn !== null) return spanText({ from: startOn, to: dueOn }, today)
-  if (startOn !== null) return `from ${formatDay(startOn, today)}`
+  if (startOn !== null && dueOn !== null) {
+    return spanText({ from: startOn, to: dueOn }, today)
+  }
+  if (startOn !== null) {
+    return `from ${formatDay(startOn, today)}`
+  }
   return dueOn === null ? '' : `until ${formatDay(dueOn, today)}`
 }
 
@@ -107,7 +115,9 @@ export const planText = (
 export const startedText = (before: Day | null, after: Day | null, today: Day): string => {
   const wasStarted = before !== null && before <= today
   const isStarted = after !== null && after <= today
-  if (wasStarted === isStarted) return ''
+  if (wasStarted === isStarted) {
+    return ''
+  }
   return isStarted ? 'counts as started' : 'no longer counts as started'
 }
 
@@ -115,7 +125,9 @@ export const startedText = (before: Day | null, after: Day | null, today: Day): 
 export const shortText = ({ needs, has, isOff, isOnSupport }: Shortage): string => {
   const others = listOf([...(isOff ? ['time off'] : []), ...(isOnSupport ? ['support'] : [])])
   const need = `Needs ${plural(needs, 'week')}, but`
-  if (others === '') return `${need} its dates leave only ${round(has)}`
+  if (others === '') {
+    return `${need} its dates leave only ${round(has)}`
+  }
   return round(has) === 0
     ? `${need} its dates leave no time because of ${others}`
     : `${need} its dates leave only ${round(has)} because of ${others}`
@@ -128,50 +140,66 @@ export const endDayText = (day: Day, isAtBest: boolean, today: Day): string =>
 /** What is wrong with a project that waits for another one, to go after its name. */
 export const waitText = (wait: Wait, today: Day, title = `“${wait.on.project.title}”`): string => {
   switch (wait.problem) {
-    case 'circle':
+    case 'circle': {
       return `waits in a circle with ${title}`
-    case 'started':
+    }
+    case 'started': {
       return `started before ${title} was delivered`
-    case 'no-end':
+    }
+    case 'no-end': {
       return `waits for ${title}, which has no end date`
-    case 'early':
+    }
+    case 'early': {
       return `starts before ${title} ends, ${endDayText(wait.until, wait.isAtBest, today)}`
+    }
   }
 }
 
 export const signalText = (signal: Signal, today: Day): string => {
   switch (signal.kind) {
-    case 'likely-late':
+    case 'likely-late': {
       return signal.earliest === null
         ? 'Past its end date'
         : `Likely late, ${formatDay(signal.earliest, today)} at best`
-    case 'date-at-risk':
+    }
+    case 'date-at-risk': {
       return signal.latest === null
         ? 'Date at risk, nothing finished lately'
         : `Date at risk, could be ${formatDay(signal.latest, today)}`
-    case 'slow-start':
+    }
+    case 'slow-start': {
       return `Slow start, about ${plural(signal.expected, 'issue')} expected by now`
-    case 'stalled':
+    }
+    case 'stalled': {
       return `Nothing moved for ${plural(signal.days, 'day')}`
-    case 'scope-grew':
+    }
+    case 'scope-grew': {
       return `Grew from ${signal.from} to ${plural(signal.to, 'issue')}`
-    case 'blocked':
+    }
+    case 'blocked': {
       return `${plural(signal.issues, 'issue')} blocked`
-    case 'nobody-on-it':
+    }
+    case 'nobody-on-it': {
       return 'Nobody from the team is on it'
-    case 'short-of-time':
+    }
+    case 'short-of-time': {
       return shortText(signal)
-    case 'ends-after-period':
+    }
+    case 'ends-after-period': {
       return 'Ends after the period'
-    case 'waits':
+    }
+    case 'waits': {
       return sentence(waitText(signal.wait, today))
+    }
   }
 }
 
 /** When a project can be finished, from its two paces. */
 export const finishText = ({ earliest, latest }: Finish, today: Day): string => {
   const from = formatDay(earliest, today)
-  if (latest === null) return `${from} at best`
+  if (latest === null) {
+    return `${from} at best`
+  }
   return earliest === latest ? `around ${from}` : `${from} to ${formatDay(latest, today)}`
 }
 
@@ -184,7 +212,7 @@ export const Signals = ({
   signals: readonly Signal[]
   today: Day
   projectId: string
-}) =>
+}): false | ReactElement =>
   signals.length > 0 && (
     <ul className="signals">
       {signals.map((signal) => (
@@ -213,7 +241,7 @@ export const Arrow = ({
   name: string | undefined
   /** Right before it opens in this tab. */
   onGo?: () => void
-}) => {
+}): ReactElement => {
   const isEnd = href === undefined
   return (
     // At the end it keeps the focus, for the way back.
@@ -221,10 +249,12 @@ export const Arrow = ({
       className="arrow"
       href={href}
       tabIndex={isEnd ? -1 : undefined}
-      aria-label={isEnd ? undefined : `${direction} ${what}: ${name}`}
+      aria-label={isEnd ? undefined : `${direction} ${what}: ${name ?? ''}`}
       title={isEnd ? undefined : name}
       onClick={({ metaKey, ctrlKey, shiftKey }) => {
-        if (!isEnd && !metaKey && !ctrlKey && !shiftKey) onGo?.()
+        if (!isEnd && !metaKey && !ctrlKey && !shiftKey) {
+          onGo?.()
+        }
       }}
     >
       <span aria-hidden="true">{direction === 'Next' ? '›' : '‹'}</span>
@@ -235,7 +265,9 @@ export const Arrow = ({
 /** "Blocked for 5 days", or "10 days in progress". */
 export const waitingText = (issue: Issue, days: number): string => {
   const status = currentStatus(issue)
-  if (status !== 'blocked') return `${plural(days, 'day')} ${STATUS_LABELS[status].toLowerCase()}`
+  if (status !== 'blocked') {
+    return `${plural(days, 'day')} ${STATUS_LABELS[status].toLowerCase()}`
+  }
   return days === 0 ? 'Blocked today' : `Blocked for ${plural(days, 'day')}`
 }
 
@@ -244,14 +276,16 @@ export const overloadText = ({ on, projects, limit }: Overload, today: Day): str
   `${projects} projects at once ${on === today ? 'now' : `from ${formatDay(on, today)}`}, and the limit is ${limit}`
 
 /** A page of the tracker opens next to this one. */
-export const tabFor = (href: string) =>
+export const tabFor = (href: string): Pick<ComponentProps<'a'>, 'target' | 'rel'> =>
   href.startsWith('#') ? {} : { target: '_blank', rel: 'noreferrer' }
 
 /** After the first click of a double-click, the next one in the list is under the pointer. */
 export const once =
   (act: (button: HTMLElement) => void) =>
   ({ detail, currentTarget }: MouseEvent<HTMLElement>): void => {
-    if (detail < 2) act(currentTarget)
+    if (detail < 2) {
+      act(currentTarget)
+    }
   }
 
 /**
@@ -262,26 +296,35 @@ export const goToNeighbor = (button: HTMLElement, last: string): (() => void) =>
   const item = button.closest('li')
   const next = item?.nextElementSibling ?? item?.previousElementSibling
   return () => {
-    if (![button, document.body].includes(document.activeElement as HTMLElement)) return
+    const { activeElement } = document
+    if (activeElement !== button && activeElement !== document.body) {
+      return
+    }
     // The next one can be gone by then too.
     focusSoon(() =>
-      next?.isConnected
+      next?.isConnected === true
         ? next.querySelector<HTMLElement>('button:last-of-type')
-        : (document.getElementsByName(last)[0] ?? null),
+        : fieldNamed(last),
     )
   }
 }
+
+/** Whether what someone drags left a place, and not only for something inside it. */
+export const hasLeft = ({
+  currentTarget,
+  relatedTarget,
+}: Pick<MouseEvent, 'currentTarget' | 'relatedTarget'>): boolean =>
+  !(relatedTarget instanceof Node && currentTarget.contains(relatedTarget))
 
 /** The plans in these periods of projects whose source was removed, or cannot be read. */
 export const hiddenIn = (
   { plans, sources, sourceStore }: Workspace,
   periods: readonly Period[],
 ): ProjectPlan[] => {
-  const open = sources.filter(({ isLost }) => !isLost).map(({ id }) => id)
+  const open = new Set(sources.filter(({ isLost }) => !isLost).map(({ id }) => id))
   return plans.filter(
     ({ projectId, periodId }) =>
-      periods.some(({ id }) => id === periodId) &&
-      !open.includes(sourceStore.sourceIdOf(projectId)),
+      periods.some(({ id }) => id === periodId) && !open.has(sourceStore.sourceIdOf(projectId)),
   )
 }
 
@@ -309,11 +352,13 @@ export const HiddenProjects = ({
 }: {
   plans: readonly ProjectPlan[]
   workspace: Workspace
-}) => {
-  if (plans.length === 0) return null
-  const ids = plans.map(({ projectId }) => sourceStore.sourceIdOf(projectId))
-  const namesOf = (from: readonly Source[]) =>
-    from.filter(({ id }) => ids.includes(id)).map(({ name }) => name)
+}): ReactElement | null => {
+  if (plans.length === 0) {
+    return null
+  }
+  const ids = new Set(plans.map(({ projectId }) => sourceStore.sourceIdOf(projectId)))
+  const namesOf = (from: readonly Source[]): string[] =>
+    from.filter(({ id }) => ids.has(id)).map(({ name }) => name)
   const gone = namesOf(removed)
   const lost = namesOf(sources)
   const why = [
@@ -329,7 +374,13 @@ export const HiddenProjects = ({
 }
 
 /** Adds something once, also when someone presses it again while a slow tracker saves. */
-export const AddButton = ({ isSaving, children }: { isSaving: boolean; children: string }) => (
+export const AddButton = ({
+  isSaving,
+  children,
+}: {
+  isSaving: boolean
+  children: string
+}): ReactElement => (
   <button type="submit" className="primary" disabled={isSaving}>
     {isSaving ? 'Saving…' : children}
   </button>
@@ -356,7 +407,7 @@ export const SourceSelect = ({
   /** Nobody can choose yet, because it follows from the project. */
   isWaiting?: boolean
   onChange: (id: string) => void
-}) => {
+}): false | ReactElement => {
   const open = sources.filter(({ isLost }) => !isLost)
   return (
     open.length > (showsOnlyOne ? 0 : 1) && (
@@ -391,18 +442,19 @@ export const Key = ({
 }: {
   of: { key: string; url: string | null }
   workspace: Workspace
-}) => {
+}): ReactElement => {
   const logo = (
     <svg className="logo" viewBox="0 0 16 16" aria-hidden="true">
       <path d={tracker.logo} />
     </svg>
   )
-  if (url === null)
+  if (url === null) {
     return (
       <span className="tracker-key">
         {logo} {key}
       </span>
     )
+  }
   return (
     <a
       className="tracker-key"
@@ -417,7 +469,13 @@ export const Key = ({
   )
 }
 
-export const Field = ({ label, children }: { label: string; children: ReactNode }) => (
+export const Field = ({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}): ReactElement => (
   <label className="field">
     <span>{label}</span>
     {children}
@@ -428,12 +486,14 @@ export const Field = ({ label, children }: { label: string; children: ReactNode 
 export const DATE_LIMITS = { min: '2000-01-01', max: '2099-12-31' }
 
 let isPressed = false
-const setPressed = (event: Event) => {
+const setPressed = (event: Event): void => {
   isPressed = event.type === 'pointerdown' && 'button' in event && event.button === 0
 }
 /** A menu of the system can hide that the button was let go. A key says so too. */
 const RELEASED = ['pointerup', 'pointercancel', 'keydown']
-for (const type of ['pointerdown', ...RELEASED]) window.addEventListener(type, setPressed, true)
+for (const type of ['pointerdown', ...RELEASED]) {
+  globalThis.addEventListener(type, setPressed, { capture: true })
+}
 
 /**
  * Saving a field can move what is below it. When a click is what leaves the field, the click comes
@@ -444,11 +504,15 @@ export const afterClick = (action: () => void): void => {
     action()
     return
   }
-  const release = () => {
-    for (const type of RELEASED) window.removeEventListener(type, release)
+  const release = (): void => {
+    for (const type of RELEASED) {
+      globalThis.removeEventListener(type, release)
+    }
     setTimeout(action)
   }
-  for (const type of RELEASED) window.addEventListener(type, release)
+  for (const type of RELEASED) {
+    globalThis.addEventListener(type, release)
+  }
 }
 
 /** Someone who picks a date from the calendar stays in the field, and should see it count. */
@@ -479,7 +543,7 @@ export const SavedInput = ({
   pattern?: string
   placeholder?: string
   'aria-describedby'?: string
-}) => {
+}): ReactElement => {
   const ref = useRef<HTMLInputElement>(null)
   const pauseRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const isTypedRef = useRef(false)
@@ -488,7 +552,9 @@ export const SavedInput = ({
 
   // Another field can change this value. Keeping the same input keeps the focus in it.
   useLayoutEffect(() => {
-    if (ref.current && ref.current.value !== value) ref.current.value = value
+    if (ref.current && ref.current.value !== value) {
+      ref.current.value = value
+    }
   }, [value])
 
   return (
@@ -501,11 +567,17 @@ export const SavedInput = ({
         onChange={({ currentTarget }) => {
           clearTimeout(pauseRef.current)
           // From the calendar, a date is complete. While someone types one, it can be half of it.
-          if (input.type !== 'date' || isTypedRef.current) return
+          if (input.type !== 'date' || isTypedRef.current) {
+            return
+          }
           pauseRef.current = setTimeout(() => {
             const day = currentTarget.value
-            if (day === '' || day === value || isUnlikely?.(day)) return
-            if (currentTarget.checkValidity()) onSave(day)
+            if (day === '' || day === value || isUnlikely?.(day) === true) {
+              return
+            }
+            if (currentTarget.checkValidity()) {
+              onSave(day)
+            }
           }, DATE_PAUSE_MS)
         }}
         onBlur={(event) => {
@@ -513,7 +585,9 @@ export const SavedInput = ({
           isTypedRef.current = false
           const { currentTarget } = event
           // Writing to a date that is half typed would empty it.
-          if (!currentTarget.validity.badInput) currentTarget.value = currentTarget.value.trim()
+          if (!currentTarget.validity.badInput) {
+            currentTarget.value = currentTarget.value.trim()
+          }
           setRefused({ value, problem: currentTarget.validationMessage })
           const typed = currentTarget.value
           if (typed !== value && currentTarget.checkValidity()) {
@@ -524,7 +598,9 @@ export const SavedInput = ({
         }}
         onKeyDown={(event) => {
           isTypedRef.current = true
-          if (event.key === 'Enter') event.currentTarget.blur()
+          if (event.key === 'Enter') {
+            event.currentTarget.blur()
+          }
         }}
       />
       {problem !== '' && (
@@ -540,7 +616,9 @@ export const SavedInput = ({
 export const Setting = ({
   hint,
   ...field
-}: Omit<ComponentProps<typeof SavedInput>, 'aria-describedby'> & { hint: ReactNode }) => {
+}: Omit<ComponentProps<typeof SavedInput>, 'aria-describedby'> & {
+  hint: ReactNode
+}): ReactElement => {
   const id = useId()
   return (
     <div className="setting">
@@ -559,7 +637,7 @@ export const MoveSelect = ({
   planned: PlannedProject
   workspace: Workspace
   onMove: (period: Period | null) => void
-}) => {
+}): ReactElement => {
   const label = `Move “${project.title}” to the backlog or another period`
   return (
     <select
@@ -606,8 +684,8 @@ export const Checkbox = ({
   hint?: ReactNode
   checked: boolean
   disabled?: boolean
-  onChange: (checked: boolean) => void
-}) => (
+  onChange: (isChecked: boolean) => void
+}): ReactElement => (
   <label className="check">
     <input
       type="checkbox"
@@ -625,8 +703,8 @@ export const Checkbox = ({
 
 /** The people of a team before everyone else who is known. */
 export const teamFirst = (people: readonly Person[], { members }: Team): Person[] => {
-  const isOnTeam = ({ id }: Person) => members.some(({ personId }) => personId === id)
-  return [...people.filter(isOnTeam), ...people.filter((one) => !isOnTeam(one))]
+  const isOnTeam = ({ id }: Person): boolean => members.some(({ personId }) => personId === id)
+  return [...people.filter((one) => isOnTeam(one)), ...people.filter((one) => !isOnTeam(one))]
 }
 
 export const PersonSelect = ({
@@ -641,7 +719,7 @@ export const PersonSelect = ({
   value: string | null
   people: readonly Person[]
   onChange: (personId: string | null) => void
-}) => (
+}): ReactElement => (
   <Field label={label}>
     <select
       name={name}
@@ -661,12 +739,16 @@ export const PersonSelect = ({
 )
 
 /** When something is over, the keyboard goes on from this part of it, unless it is elsewhere by now. */
-export const useFocusAfter = <Whole extends HTMLElement>(isOn: boolean, selector: string) => {
+export const useFocusAfter = <Whole extends HTMLElement>(
+  isOn: boolean,
+  selector: string,
+): RefObject<Whole | null> => {
   const ref = useRef<Whole>(null)
   const wasOnRef = useRef(isOn)
   useEffect(() => {
-    if (wasOnRef.current && !isOn && document.activeElement === document.body)
+    if (!isOn && wasOnRef.current && document.activeElement === document.body) {
       ref.current?.querySelector<HTMLElement>(selector)?.focus()
+    }
     wasOnRef.current = isOn
   }, [isOn, selector])
   return ref
@@ -697,7 +779,7 @@ export const Dialog = ({
   closeText?: 'Close' | 'Cancel' | null
   onClose: () => void
   children: ReactNode
-}) => {
+}): ReactElement => {
   const ref = useRef<HTMLDialogElement>(null)
   const setPlace = use(MessageContext)
   // A layout effect closes the dialog while it is still on the page, so focus goes back.
@@ -709,7 +791,7 @@ export const Dialog = ({
     setPlace(dialog)
     const below = dialog?.parentElement?.closest('dialog')
     return () => {
-      setPlace(below?.open ? below : null)
+      setPlace(below?.open === true ? below : null)
       dialog?.close()
     }
   }, [setPlace])
@@ -721,7 +803,9 @@ export const Dialog = ({
       closedby={closeText === 'Cancel' ? 'closerequest' : 'any'}
       onCancel={(event) => {
         // It can also come from a file chooser in the dialog.
-        if (event.target !== event.currentTarget) return
+        if (event.target !== event.currentTarget) {
+          return
+        }
         // Leaving the field first lets it save.
         leaveField()
         onClose()
@@ -749,13 +833,16 @@ export const BackToSuggestion = ({
   className?: string
   /** Without it, the browser's Back goes there. */
   onBack?: (() => void) | undefined
-}) => (
+}): ReactElement => (
   <button
     type="button"
     className={className}
     onClick={() => {
-      if (onBack) onBack()
-      else goBackToSuggestion()
+      if (onBack) {
+        onBack()
+      } else {
+        goBackToSuggestion()
+      }
     }}
   >
     Back to the suggestion
@@ -764,9 +851,13 @@ export const BackToSuggestion = ({
 
 /** Why a project ends later than its duration says. */
 export const pauseText = (days: number, daysOff: number): string => {
-  if (days === 0) return ''
+  if (days === 0) {
+    return ''
+  }
   const start = `${plural(days, 'day')} ${days === 1 ? 'is' : 'are'} paused`
-  if (daysOff === 0) return `${start} for support.`
+  if (daysOff === 0) {
+    return `${start} for support.`
+  }
   return days === daysOff
     ? `${start} for time off.`
     : `${start}: ${daysOff} for time off, and ${days - daysOff} for support.`
@@ -782,7 +873,7 @@ export const readForm = (form: HTMLFormElement) => {
 }
 
 /** For a team that was only just created. */
-export const NobodyYet = ({ team }: { team: Team }) => (
+export const NobodyYet = ({ team }: { team: Team }): ReactElement => (
   <p>
     Nobody is on {team.name} yet.{' '}
     <a

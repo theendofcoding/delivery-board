@@ -1,57 +1,62 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { earliest, formatDay, type Day } from '../core/day.ts'
+import { type ReactElement, type ReactNode, useEffect, useMemo, useState } from 'react'
+import { type Day, earliest, formatDay } from '../core/day.ts'
 import type { Period, PlannedProject, Turn } from '../core/model.ts'
 import { projectState } from '../core/planning.ts'
 import {
+  type Choice,
   choiceOf,
+  type Conflict,
   isSameChoice,
+  type Placement,
   setByPerson,
   suggestSchedule,
-  type Choice,
-  type Conflict,
-  type Placement,
   type Unplaced,
 } from '../core/schedule.ts'
 import { turnsIn, type TurnSuggestion } from '../core/support.ts'
 import { dayAfter } from '../core/waiting.ts'
+import { staffText } from './ByPriority.tsx'
 import {
-  HiddenProjects,
+  Dialog,
+  endDayText,
   hiddenFor,
   hiddenIn,
   hiddenNow,
+  HiddenProjects,
   hiddenText,
-  sentence,
-  Dialog,
-  endDayText,
   listOf,
   overloadText,
+  ownerText,
   pauseText,
   planText,
   plural,
+  sentence,
   shortText,
   spanText,
-  ownerText,
   waitText,
 } from './parts.tsx'
-import { staffText } from './ByPriority.tsx'
-import { projectHref, focusNext, leaveSuggestion } from './route.ts'
+import { canRelease, isDurationMissing, moveToPeriod, released, saveChoice } from './planChanges.ts'
+import { elementWithId, focusNext, leaveSuggestion, projectHref } from './route.ts'
 import { awayText, OnlyOne, turnField } from './SupportTurns.tsx'
-import { canRelease, lacksDuration, moveToPeriod, released, saveChoice } from './planChanges.ts'
-import type { Workspace } from './useWorkspace.ts'
+import type { Outcome, Workspace } from './useWorkspace.ts'
 
 const whoText = (
   { who, personIds, suggested, planned }: Placement,
   workspace: Workspace,
 ): string => {
-  const names = listOf(personIds.map(workspace.nameOf))
+  const names = listOf(personIds.map((id) => workspace.nameOf(id)))
   const hidden = Math.max(0, ...personIds.map((id) => hiddenFor(id, workspace)))
-  if (who === 'owner') return `${names} owns it${hidden > 0 ? `, but ${hiddenText(hidden)}` : ''}.`
+  if (who === 'owner') {
+    return `${names} owns it${hidden > 0 ? `, but ${hiddenText(hidden)}` : ''}.`
+  }
   if (who === 'first') {
-    if (hidden > 0) return `${names} may have room, but ${hiddenText(hidden)}.`
+    if (hidden > 0) {
+      return `${names} may have room, but ${hiddenText(hidden)}.`
+    }
     const team = planned.period?.team.members ?? []
     // The others can be free sooner, but nobody can tell.
-    if (team.some(({ personId }) => hiddenFor(personId, workspace) > 0))
+    if (team.some(({ personId }) => hiddenFor(personId, workspace) > 0)) {
       return `${names} has room, and no hidden projects.`
+    }
     return suggested.dueOn === null || team.length === 1
       ? `${names} has room.`
       : `${names} has room, and nobody can finish it sooner.`
@@ -71,12 +76,14 @@ const whenText = (
       : 'The end follows from the start you set.'
   }
   if (suggested.dueOn === null) {
-    if (missingDays === 0) return 'It starts in time for the end you set.'
+    if (missingDays === 0) {
+      return 'It starts in time for the end you set.'
+    }
     return shortWeeks > 0
       ? `This is the first day with room, but it leaves ${plural(shortWeeks, 'week')} less than it needs before the end you set.`
       : `This is the first day with room, but the end you set takes ${plural(missingDays, 'day')} off the buffer.`
   }
-  if (waits?.end != null && startOn === dayAfter(waits.end)) {
+  if (waits && waits.end !== null && startOn === dayAfter(waits.end)) {
     return `It starts right after “${waits.planned.project.title}”, which it waits for.`
   }
   if (isRightAway) {
@@ -89,8 +96,13 @@ const whenText = (
 
 /** For a project that starts even later than what it waits for asks for, or whose end is set. */
 const waitsText = ({ waits, startOn, suggested }: Placement, today: Day): string => {
-  if (waits?.end == null || (startOn === dayAfter(waits.end) && suggested.dueOn !== null)) return ''
-  return `It waits for “${waits.planned.project.title}”, until ${endDayText(waits.end, waits.isAtBest, today)}.`
+  if (!waits || waits.end === null) {
+    return ''
+  }
+  const isObvious = startOn === dayAfter(waits.end) && suggested.dueOn !== null
+  return isObvious
+    ? ''
+    : `It waits for “${waits.planned.project.title}”, until ${endDayText(waits.end, waits.isAtBest, today)}.`
 }
 
 const firstText = ({ goesFirstFor }: Placement): string =>
@@ -99,7 +111,9 @@ const firstText = ({ goesFirstFor }: Placement): string =>
     : `It goes ahead of its priority, because “${goesFirstFor.project.title}” waits for it.`
 
 const overText = ({ suggested, dueOn }: Placement, { name, endOn }: Period): string => {
-  if (dueOn === null || dueOn <= endOn) return ''
+  if (dueOn === null || dueOn <= endOn) {
+    return ''
+  }
   return suggested.startOn !== null && suggested.dueOn !== null
     ? `With its buffer, it is longer than a whole period, so it goes on after ${name}.`
     : `It ends after ${name}.`
@@ -113,7 +127,9 @@ const supportText = (
     .flatMap((personId) =>
       [false, true].map((isNew) => {
         const turns = support.filter((one) => one.personId === personId && one.isNew === isNew)
-        if (turns.length === 0) return ''
+        if (turns.length === 0) {
+          return ''
+        }
         const who = isNew
           ? `This schedule puts ${nameOf(personId)} on support`
           : `${nameOf(personId)} is on support`
@@ -128,12 +144,14 @@ type ProjectLinkProps = {
   field?: 'end' | 'duration' | 'people' | undefined
 }
 
-const ProjectLink = ({ planned, field }: ProjectLinkProps) => (
+const ProjectLink = ({ planned, field }: ProjectLinkProps): ReactElement => (
   <a
     href={projectHref(planned.project.id)}
     onClick={({ metaKey, ctrlKey, shiftKey }) => {
       // It opens in another tab or window, so nobody leaves this one.
-      if (metaKey || ctrlKey || shiftKey) return
+      if (metaKey || ctrlKey || shiftKey) {
+        return
+      }
       leaveSuggestion()
       focusNext(field)
     }}
@@ -143,13 +161,17 @@ const ProjectLink = ({ planned, field }: ProjectLinkProps) => (
 )
 
 const unplacedText = (
-  { planned, reason, waits, who, keeps, support, off, besides, causes, fitsHigher }: Unplaced,
+  { planned, reason, waits, who, keeps, support, off, besides, causes, hasRoomHigher }: Unplaced,
   { name, startOn, endOn }: Period,
   { nameOf, today }: Workspace,
 ): ReactNode => {
   const { project, plan } = planned
-  if (reason === 'no-duration') return 'Say how many weeks it takes first.'
-  if (reason === 'no-team') return 'Nobody is on the team yet.'
+  if (reason === 'no-duration') {
+    return 'Say how many weeks it takes first.'
+  }
+  if (reason === 'no-team') {
+    return 'Nobody is on the team yet.'
+  }
   if (reason === 'waits' && waits) {
     const { isCircle, end, isAtBest, planned: first } = waits
     const isEndless = !isCircle && end === null
@@ -173,7 +195,7 @@ const unplacedText = (
     return `${duration} plus the buffer is longer than ${startOn <= today ? `what is left of ${name} from the next working day` : name}. Make it smaller, or leave it for later.`
   }
   const tried = {
-    set: `${listOf(keeps.personIds.map(nameOf))} ${keeps.personIds.length === 1 ? 'has' : 'have'} no room`,
+    set: `${listOf(keeps.personIds.map((id) => nameOf(id)))} ${keeps.personIds.length === 1 ? 'has' : 'have'} no room`,
     owner: `${nameOf(project.ownerId ?? '')} owns it and has no room`,
     first: 'Nobody has room',
   }[who]
@@ -187,15 +209,15 @@ const unplacedText = (
     who === 'first' && causes.length > 0
       ? ` It would fit without ${listOf(causes.map((cause) => team[cause]))}.`
       : ''
-  const people = [...new Set(besides.flatMap(({ plan }) => plan.personIds))].filter((personId) =>
+  const people = [...new Set(besides.flatMap((one) => one.plan.personIds))].filter((personId) =>
     who === 'set' ? keeps.personIds.includes(personId) : personId === project.ownerId,
   )
   const filled =
     besides.length === 0
       ? ''
-      : ` In that time, ${listOf(people.map(nameOf))} ${people.length === 1 ? 'has' : 'have'} ${listOf(besides.map((one) => `“${one.project.title}”`))}.`
+      : ` In that time, ${listOf(people.map((id) => nameOf(id)))} ${people.length === 1 ? 'has' : 'have'} ${listOf(besides.map((one) => `“${one.project.title}”`))}.`
   const held =
-    waits?.end == null
+    !waits || waits.end === null
       ? ''
       : ` It waits for “${waits.planned.project.title}”, until ${endDayText(waits.end, waits.isAtBest, today)}.`
   const why = [held, filled, ...away, supportText(support, { nameOf, today }), without].join('')
@@ -204,7 +226,7 @@ const unplacedText = (
     return `${tried} from ${formatDay(keeps.startOn, today)}, the start you set.${why} ${sentence(`${orTurn}clear that date, ${who === 'first' ? '' : 'put someone else on the project, '}or leave it for later.`)}`
   }
   const change = [
-    fitsHigher ? 'Put it higher in the list, ' : '',
+    hasRoomHigher ? 'Put it higher in the list, ' : '',
     keeps.dueOn === null ? '' : 'change that date, ',
     orTurn,
   ].join('')
@@ -249,11 +271,13 @@ const TurnButtons = ({
   period: Period
   today: Day
   onGoToTurn: (field: string) => void
-}) => {
+}): ReactElement[] => {
   /** By the name of the field. Two people can need the same one. */
   const fields = new Map<string, Turn>()
   for (const { personId, turn, isNew } of support) {
-    if (!isNew && !personIdsOn(turn, period).includes(personId)) continue
+    if (!isNew && !personIdsOn(turn, period).includes(personId)) {
+      continue
+    }
     fields.set(isNew ? newTurnField(turn, period) : turnField(turn, personId), turn)
   }
   return [...fields].map(([field, turn]) => (
@@ -271,11 +295,13 @@ const TurnButtons = ({
 
 /** What the tool chose before, and takes back because the project has no place anymore. */
 const goneText = (now: Choice, keeps: Choice): string => {
-  const dates = [now.startOn !== keeps.startOn, now.dueOn !== keeps.dueOn].filter(Boolean).length
-  const people = now.personIds.join() === keeps.personIds.join() ? 0 : 1
+  const dates = (['startOn', 'dueOn'] as const).filter(
+    (field) => now[field] !== keeps[field],
+  ).length
+  const people = now.personIds.join(',') === keeps.personIds.join(',') ? 0 : 1
   const gone = [
     ...(dates > 0 ? [dates === 1 ? 'date' : 'dates'] : []),
-    ...(people ? ['person'] : []),
+    ...(people > 0 ? ['person'] : []),
   ]
   return `Its suggested ${listOf(gone)} ${dates + people === 1 ? 'goes' : 'go'} away.`
 }
@@ -308,14 +334,16 @@ const TurnItem = ({
 }: {
   suggestion: TurnSuggestion
   workspace: Workspace
-}) => {
+}): ReactElement => {
   const { nameOf, today } = workspace
   return (
     <li>
-      <b>{turn.personIds.length === 0 ? 'Nobody' : listOf(turn.personIds.map(nameOf))}</b>
+      <b>
+        {turn.personIds.length === 0 ? 'Nobody' : listOf(turn.personIds.map((id) => nameOf(id)))}
+      </b>
       <span>{spanText(turn, today)}</span>
-      {before.length > 0 && before.join() !== turn.personIds.join() && (
-        <span className="was">Was {listOf(before.map(nameOf))}</span>
+      {before.length > 0 && before.join(',') !== turn.personIds.join(',') && (
+        <span className="was">Was {listOf(before.map((id) => nameOf(id)))}</span>
       )}
       {turn.personIds
         .map((personId) => ({ personId, text: awayText(personId, turn, workspace) }))
@@ -336,7 +364,10 @@ const TurnItem = ({
   )
 }
 
-const ProjectItem = ({ children, ...link }: ProjectLinkProps & { children: ReactNode }) => (
+const ProjectItem = ({
+  children,
+  ...link
+}: ProjectLinkProps & { children: ReactNode }): ReactElement => (
   <li>
     <ProjectLink {...link} />
     {children}
@@ -345,13 +376,16 @@ const ProjectItem = ({ children, ...link }: ProjectLinkProps & { children: React
 
 /** "Ana Souza, Mar 2 to Mar 13", or the part of it that is there. */
 const choiceText = (choice: Choice, { nameOf, today }: Workspace): string => {
-  return [listOf(choice.personIds.map(nameOf)), planText(choice, today)]
+  return [listOf(choice.personIds.map((id) => nameOf(id))), planText(choice, today)]
     .filter((one) => one !== '')
     .join(', ')
 }
 
 /** The button of a project that says who chooses for it: the tool or a person. */
 const choiceId = (projectId: string): string => `choice ${projectId}`
+
+const isIn = (list: readonly { planned: PlannedProject }[], { project }: PlannedProject): boolean =>
+  list.some(({ planned }) => planned.project.id === project.id)
 
 /** A project that the tool may choose for, although someone set `choice` by hand. */
 export type Freed = { projectId: string; choice: Choice }
@@ -375,7 +409,7 @@ export const SuggestDialog = ({
   onFree: (freed: readonly Freed[]) => void
   onGoToTurn: (field: string) => void
   onClose: () => void
-}) => {
+}): ReactElement => {
   const { nameOf, planStore, run, today } = workspace
   /** Set by hand, but the tool may choose for them. Not once someone sets something else. */
   const freedIds = useMemo(
@@ -393,13 +427,15 @@ export const SuggestDialog = ({
   // The project moves to another section, so this goes there with the person who asked for it.
   const [lastId, setLastId] = useState<string | null>(null)
   useEffect(() => {
-    if (lastId === null) return
-    const button = document.getElementById(choiceId(lastId))
+    if (lastId === null) {
+      return
+    }
+    const button = elementWithId(choiceId(lastId))
     button?.focus({ preventScroll: true })
     button?.scrollIntoView({ block: 'center' })
     // Only after that click, not after every change that is saved.
   }, [freed, lastId])
-  const setFreed = ({ project: { id } }: PlannedProject, isFree: boolean) => {
+  const setFreed = ({ project: { id } }: PlannedProject, isFree: boolean): void => {
     setLastId(id)
     const others = freed.filter(({ projectId }) => projectId !== id)
     const now = workspace.projects.find(({ project }) => project.id === id)
@@ -407,17 +443,21 @@ export const SuggestDialog = ({
   }
   /** Not when it waits for one of this period that only needs an end date. */
   const canGoNext = ({ reason, waits }: Unplaced): boolean => {
-    if (reason !== 'waits') return ['too-long', 'no-room'].includes(reason)
-    if (!waits || waits.isCircle) return false
+    if (reason !== 'waits') {
+      return ['too-long', 'no-room'].includes(reason)
+    }
+    if (!waits || waits.isCircle) {
+      return false
+    }
     const { project, period: other } = waits.planned
     const isLater = other !== null && other.startOn > period.endOn
     return (
       waits.end !== null || isLater || unplaced.some((one) => one.planned.project.id === project.id)
     )
   }
-  const isFreed = ({ project }: PlannedProject) => freedIds.includes(project.id)
+  const isFreed = ({ project }: PlannedProject): boolean => freedIds.includes(project.id)
   /** As it is now, before anyone accepts this schedule. */
-  const nowOf = (planned: PlannedProject) =>
+  const nowOf = (planned: PlannedProject): PlannedProject =>
     workspace.projects.find(({ project }) => project.id === planned.project.id) ?? planned
   // This takes a while for a large team.
   const schedule = useMemo(
@@ -437,8 +477,6 @@ export const SuggestDialog = ({
   const { turns, turnsOff, placed, unplaced, ending, late, pausing, leaving, left, ...rest } =
     schedule
   const { conflicts } = rest
-  const isIn = (list: readonly { planned: PlannedProject }[], { project }: PlannedProject) =>
-    list.some(({ planned }) => planned.project.id === project.id)
   /** The others are placed by this schedule, or have an end date to check first. */
   const undecided = conflicts.filter(
     ({ planned }) => !isIn(placed, planned) && !isIn(unplaced, planned) && !isIn(late, planned),
@@ -454,7 +492,7 @@ export const SuggestDialog = ({
   const endless = workspace.projects.filter(
     (one) =>
       one.plan.periodId === period.id &&
-      lacksDuration(one) &&
+      isDurationMissing(one) &&
       projectState(one.project, today) === 'active',
   )
   /** Support takes the room of a project, so what can be done about that comes with it. */
@@ -475,7 +513,7 @@ export const SuggestDialog = ({
       .join(' ')
   }
   /** For a project that is listed for another reason. */
-  const conflictNote = (planned: PlannedProject) => {
+  const conflictNote = (planned: PlannedProject): false | ReactElement => {
     const conflict = conflicts.find((one) => one.planned.project.id === planned.project.id)
     return (
       conflict !== undefined &&
@@ -484,7 +522,7 @@ export const SuggestDialog = ({
       )
     )
   }
-  const onTurns = [...new Set(turns.flatMap(({ turn }) => turn.personIds))].map(workspace.nameOf)
+  const onTurns = [...new Set(turns.flatMap(({ turn }) => turn.personIds))].map((id) => nameOf(id))
   const awayDuring = (personId: string, turn: Turn): string => {
     const text = awayText(personId, turn, workspace)
     return text === '' ? '' : `, who ${text}`
@@ -492,7 +530,7 @@ export const SuggestDialog = ({
   const inARow = turns.flatMap((suggestion) =>
     suggestion.again.map((one) => ({ ...one, count: one.inARow, suggestion })),
   )
-  const newTurns = turns.filter(({ turn, before }) => turn.personIds.join() !== before.join())
+  const newTurns = turns.filter(({ turn, before }) => turn.personIds.join(',') !== before.join(','))
   const projectChanges = [
     ...placed.map((one) => ({ now: nowOf(one.planned), to: one, suggested: one.suggested })),
     ...unplaced
@@ -510,10 +548,12 @@ export const SuggestDialog = ({
     [unowned, endless, late, undecided, turnsOff, left, unplaced].some((list) => list.length > 0) ||
     turns.some(({ missing }) => missing > 0)
 
-  const accept = () =>
+  const accept = async (): Promise<Outcome> =>
     run(
       async () => {
-        for (const { turn } of newTurns) await planStore.saveTurn(period.id, turn)
+        for (const { turn } of newTurns) {
+          await planStore.saveTurn(period.id, turn)
+        }
         for (const { now, to, suggested } of projectChanges) {
           await saveChoice(workspace, now, {
             from: choiceOf(now),
@@ -523,25 +563,27 @@ export const SuggestDialog = ({
         }
       },
       {
-        text: `The schedule for ${period.name} is in place.`,
-        stays: true,
-        undo: () =>
-          run(async () => {
-            for (const { turn, before } of newTurns) {
-              await planStore.saveTurn(period.id, { ...turn, personIds: before })
-            }
-            for (const { now, to } of projectChanges) {
-              await saveChoice(workspace, now, {
-                from: to,
-                to: choiceOf(now),
-                suggested: now.plan.suggested,
-              })
-            }
-          }),
+        notice: {
+          text: `The schedule for ${period.name} is in place.`,
+          stays: true,
+          undo: async () =>
+            run(async () => {
+              for (const { turn, before } of newTurns) {
+                await planStore.saveTurn(period.id, { ...turn, personIds: before })
+              }
+              for (const { now, to } of projectChanges) {
+                await saveChoice(workspace, now, {
+                  from: to,
+                  to: choiceOf(now),
+                  suggested: now.plan.suggested,
+                })
+              }
+            }),
+        },
       },
     )
 
-  const keepButton = (planned: PlannedProject) =>
+  const keepButton = (planned: PlannedProject): false | ReactElement =>
     isFreed(planned) && (
       <button
         type="button"
@@ -555,7 +597,7 @@ export const SuggestDialog = ({
       </button>
     )
 
-  const freeButton = (planned: PlannedProject) =>
+  const freeButton = (planned: PlannedProject): false | ReactElement =>
     !isFreed(planned) &&
     isIn([...rest.kept.map((one) => ({ planned: one })), ...placed, ...unplaced], planned) &&
     canRelease(planned) && (
@@ -710,16 +752,16 @@ export const SuggestDialog = ({
           <h3>Started work that pauses</h3>
           <p>Someone on support has room for one fewer project, so their lowest one waits.</p>
           <ul className="changes">
-            {pausing.map(({ planned, spans, late, support }) => (
+            {pausing.map(({ planned, spans, late: delay, support }) => (
               <ProjectItem key={planned.project.id} planned={planned}>
                 <span>
-                  {listOf(planned.plan.personIds.map(nameOf))},{' '}
+                  {listOf(planned.plan.personIds.map((id) => nameOf(id)))},{' '}
                   {listOf(spans.map((span) => spanText(span, today)))}
                 </span>
-                {late && (
+                {delay && (
                   <small className="warning">
-                    This makes it late: it ends on {formatDay(late.end, today)}, but would need
-                    until {formatDay(late.expected, today)} at best.
+                    This makes it late: it ends on {formatDay(delay.end, today)}, but would need
+                    until {formatDay(delay.expected, today)} at best.
                   </small>
                 )}
                 <TurnButtons {...{ support, period, today, onGoToTurn }} />
@@ -744,7 +786,7 @@ export const SuggestDialog = ({
           <ul className="changes">
             {left.map((planned) => (
               <ProjectItem key={planned.project.id} planned={planned}>
-                <span>{listOf(planned.plan.personIds.map(nameOf))}</span>
+                <span>{listOf(planned.plan.personIds.map((id) => nameOf(id)))}</span>
               </ProjectItem>
             ))}
           </ul>
@@ -771,7 +813,7 @@ export const SuggestDialog = ({
             {placed.map((one) => (
               <ProjectItem key={one.planned.project.id} planned={one.planned}>
                 <span>{choiceText(one, workspace)}</span>
-                {(one.planned.plan.suggested ?? isFreed(one.planned)) &&
+                {(one.planned.plan.suggested !== null || isFreed(one.planned)) &&
                   choiceText(choiceOf(nowOf(one.planned)), workspace) !== '' && (
                     <span className="was">
                       Was {choiceText(choiceOf(nowOf(one.planned)), workspace)}
@@ -819,7 +861,7 @@ export const SuggestDialog = ({
                 <TurnButtons {...{ support: one.support, period, today, onGoToTurn }} />
                 {keepButton(one.planned)}
                 {(one.reason === 'no-room' ||
-                  (one.waits?.end != null && one.keeps.dueOn !== null)) &&
+                  (one.waits !== null && one.waits.end !== null && one.keeps.dueOn !== null)) &&
                   freeButton(one.planned)}
                 {next && canGoNext(one) && (
                   <button
@@ -887,8 +929,10 @@ export const SuggestDialog = ({
             type="button"
             className="primary"
             onClick={() => {
-              void accept().then((saved) => {
-                if (saved) onClose()
+              void accept().then((outcome) => {
+                if (outcome === 'saved') {
+                  onClose()
+                }
               })
             }}
           >

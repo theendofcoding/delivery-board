@@ -1,15 +1,17 @@
 /** Finished issues against all issues, over time, and when they should all be finished. */
-import { addDays, daysBetween, daysOf, type Day } from './day.ts'
-import { currentStatus, statusOn, type Project, type Issue } from './model.ts'
+import { addDays, type Day, daysBetween, daysOf } from './day.ts'
+import { currentStatus, type Issue, type Project, statusOn } from './model.ts'
 
 export type Progress = { done: number; total: number }
 export type ProgressPoint = Progress & { on: Day }
+
+const isDoneOn = (issue: Issue, day: Day): boolean => statusOn(issue, day) === 'done'
 
 /** Finished issues against all known ones, as they stood on a given day. */
 export const progressOn = (issues: readonly Issue[], day: Day): Progress => {
   const known = issues.filter((issue) => issue.createdOn <= day)
   return {
-    done: known.filter((issue) => statusOn(issue, day) === 'done').length,
+    done: known.filter((issue) => isDoneOn(issue, day)).length,
     total: known.length,
   }
 }
@@ -27,7 +29,9 @@ export const progressHistory = (
   today: Day,
 ): ProgressPoint[] => {
   const { startOn } = project
-  if (startOn === null || startOn > today) return []
+  if (startOn === null || startOn > today) {
+    return []
+  }
   return daysOf({ from: startOn, to: project.finishedOn ?? today }).map((on) => ({
     on,
     ...progressOn(issues, on),
@@ -49,15 +53,16 @@ export const changesIn = (
   history
     .map((point, index) => {
       const { on } = point
-      if (index === 0) return { ...point, added: [], finished: [], reopened: [] }
-      const isDone = (issue: Issue, day: Day) => statusOn(issue, day) === 'done'
+      if (index === 0) {
+        return { ...point, added: [], finished: [], reopened: [] }
+      }
       const known = issues.filter((issue) => issue.createdOn <= on)
       const before = addDays(on, -1)
       return {
         ...point,
         added: known.filter((issue) => issue.createdOn === on),
-        finished: known.filter((issue) => isDone(issue, on) && !isDone(issue, before)),
-        reopened: known.filter((issue) => !isDone(issue, on) && isDone(issue, before)),
+        finished: known.filter((issue) => isDoneOn(issue, on) && !isDoneOn(issue, before)),
+        reopened: known.filter((issue) => !isDoneOn(issue, on) && isDoneOn(issue, before)),
       }
     })
     .filter(
@@ -82,15 +87,19 @@ export const forecastFinish = (startOn: Day, issues: readonly Issue[], today: Da
   if (elapsed < FORECAST_NEEDS.days || now.done < FORECAST_NEEDS.finishedIssues) {
     return { kind: 'too-early' }
   }
-  if (now.done === now.total) return { kind: 'range', earliest: today, latest: today }
+  if (now.done === now.total) {
+    return { kind: 'range', earliest: today, latest: today }
+  }
 
   const paceSince = (day: Day): number =>
     (now.done - progressOn(issues, day).done) / daysBetween(day, today)
   const paces = [paceSince(startOn), paceSince(addDays(today, -FORECAST_NEEDS.days))]
   const fast = Math.max(...paces)
-  const slow = Math.min(...paces)
-  if (fast <= 0) return { kind: 'no-pace' }
+  if (fast <= 0) {
+    return { kind: 'no-pace' }
+  }
 
+  const slow = Math.min(...paces)
   const finishAt = (pace: number): Day => addDays(today, Math.ceil((now.total - now.done) / pace))
   return { kind: 'range', earliest: finishAt(fast), latest: slow > 0 ? finishAt(slow) : null }
 }

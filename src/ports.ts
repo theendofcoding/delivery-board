@@ -8,15 +8,15 @@
 import type { Day } from './core/day.ts'
 import type {
   Comment,
+  Issue,
+  Member,
+  Person,
   Project,
   ProjectPlan,
-  Member,
-  StoredPeriod,
-  Person,
   Source,
   Status,
+  StoredPeriod,
   Team,
-  Issue,
   Turn,
 } from './core/model.ts'
 
@@ -102,7 +102,7 @@ export type Tracker = {
    * each, and every minute while it is open. `imageUrls` has where to show an image from, by its
    * address in the text, when that is another place: private images often need an address that soon
    * expires.
-   * `tagged` has the handles after an "@" in the texts that tag someone, written as they are there.
+   * `tagged` has the handles in the texts that tag someone, without the `@`, written as they are there.
    *
    * `count` is how many comments to give: the newest ones, with the oldest of them first. `older` is
    * how many more there are.

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Period, Team } from '../core/model.ts'
 import { currentPeriod } from '../core/periods.ts'
-import { slugFor, type Grouping, type Screen } from './route.ts'
+import { type Grouping, type Screen, slugFor } from './route.ts'
 import type { Workspace } from './useWorkspace.ts'
 
 /** The team and period on screen, and how its plan is grouped. */
@@ -20,7 +20,9 @@ type Asked = { teamId?: string | undefined; periodId?: string | undefined }
 /** What a link says about the team and the period. */
 const askedBy = (screen: Screen, { teams, periods, projects }: Workspace): Asked => {
   const { view, slug } = screen
-  if (slug === null) return {}
+  if (slug === null) {
+    return {}
+  }
   if (view === 'project' || view === 'issues') {
     const period = projects.find(({ project }) => slugFor(project.id) === slug)?.period
     return { teamId: period?.teamId, periodId: period?.id }
@@ -32,11 +34,13 @@ const askedBy = (screen: Screen, { teams, periods, projects }: Workspace): Asked
     return { teamId: period?.teamId, periodId: period?.id }
   }
   const period = view === 'plan' ? periods.find(({ id }) => slugFor(id) === slug) : undefined
-  if (period) return { teamId: period.teamId, periodId: period.id }
+  if (period) {
+    return { teamId: period.teamId, periodId: period.id }
+  }
   // A period that is gone still says which team it was for. The longest name is the closest one.
   const [team] = teams
     .filter(({ id }) => `${slug}-`.startsWith(`${slugFor(id)}-`))
-    .toSorted((a, b) => b.id.length - a.id.length)
+    .toSorted((one, other) => other.id.length - one.id.length)
   return { teamId: team?.id }
 }
 

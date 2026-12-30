@@ -1,16 +1,17 @@
 /** Which repositories this tool looks at. */
 import type { Source } from '../../core/model.ts'
+import { isNormalizedError, noThrow } from '../../noThrow.ts'
 import type { SourceStore } from '../../ports.ts'
 import type { Saved, Send } from './tracker.ts'
 
 /** The id is GitHub's number for it, as text. The name is such as "owner/name". */
-export type Repo = { id: string; name: string; isRemoved?: true }
+export type Repository = { id: string; name: string; isRemoved?: true }
 
-export const isChosen = ({ isRemoved }: Repo): boolean => !isRemoved
+export const isChosen = ({ isRemoved }: Repository): boolean => !isRemoved
 
 /** Only an admin can let someone else in. */
 export const sourceFrom = (
-  { id, name }: Repo,
+  { id, name }: Repository,
   viewerPermission: string | null,
   isLost = false,
 ): Source => ({
@@ -44,14 +45,14 @@ const ONE = `query One($owner: String!, $name: String!) {
 }`
 
 /** Whether this person can work with its issues. */
-const isOpen = ({ viewerPermission, hasIssuesEnabled, isArchived }: Found) =>
+const isOpen = ({ viewerPermission, hasIssuesEnabled, isArchived }: Found): boolean =>
   hasIssuesEnabled && !isArchived && ['ADMIN', 'MAINTAIN', 'WRITE'].includes(viewerPermission ?? '')
 
-export const createGithubSources = (send: Send, saved: Saved<Repo[]>): SourceStore => {
+export const createGithubSources = (send: Send, saved: Saved<Repository[]>): SourceStore => {
   const toSources = (found: readonly (Found | null)[]): Source[] =>
     found
       .filter((one) => one !== null)
-      .filter(isOpen)
+      .filter((one) => isOpen(one))
       .map(({ databaseId, nameWithOwner, viewerPermission }) =>
         sourceFrom({ id: String(databaseId), name: nameWithOwner }, viewerPermission),
       )
@@ -60,14 +61,18 @@ export const createGithubSources = (send: Send, saved: Saved<Repo[]>): SourceSto
    * organization keeps from the `gh` program.
    */
   let mine: Promise<Source[]> | undefined
-  const getMine = () => {
-    mine ??= send<{ viewer: { repositories: { nodes: (Found | null)[] } } }>(MINE, {}).then(
-      ({ viewer }) => toSources(viewer.repositories.nodes),
-      (reason: unknown) => {
-        mine = undefined
-        throw reason
-      },
+  const loadMine = async (): Promise<Source[]> => {
+    const answer = await noThrow(async () =>
+      send<{ viewer: { repositories: { nodes: (Found | null)[] } } }>(MINE, {}),
     )
+    if (isNormalizedError(answer)) {
+      mine = undefined
+      throw answer
+    }
+    return toSources(answer.viewer.repositories.nodes)
+  }
+  const getMine = async (): Promise<Source[]> => {
+    mine ??= loadMine()
     return mine
   }
   return {
@@ -83,28 +88,42 @@ export const createGithubSources = (send: Send, saved: Saved<Repo[]>): SourceSto
       // Someone can paste the address of its page.
       const wanted = text
         .trim()
-        .replace(/^(https?:\/\/)?github\.com\//i, '')
+        .replace(/^(?:https?:\/\/)?github\.com\//iu, '')
         .toLowerCase()
       // For a new search, someone can have created one since.
-      if (wanted === '') mine = undefined
-      const known = (await getMine()).filter(({ name }) => name.toLowerCase().includes(wanted))
-      const [, owner, name] = /^([^/\s]+)\/([^/\s?#]+)/.exec(wanted) ?? []
-      if (owner === undefined || known.some((one) => one.name.toLowerCase() === `${owner}/${name}`))
+      if (wanted === '') {
+        mine = undefined
+      }
+      const all = await getMine()
+      const known = all.filter(({ name }) => name.toLowerCase().includes(wanted))
+      const [, owner, name] = /^([^/\s]+)\/([^/\s?#]+)/u.exec(wanted) ?? []
+      if (
+        owner === undefined ||
+        name === undefined ||
+        known.some((one) => one.name.toLowerCase() === `${owner}/${name}`)
+      ) {
         return known
+      }
       const { repository } = await send<{ repository: Found | null }>(ONE, { owner, name })
       return [...(repository ? toSources([repository]) : []), ...known]
     },
     add: async ({ id, name }) => {
       const repos = await saved.load()
-      if (repos.some((one) => one.id === id && isChosen(one))) return
+      if (repos.some((one) => one.id === id && isChosen(one))) {
+        return
+      }
       const others = repos.filter((one) => one.id !== id)
-      await saved.save([...others, { id, name }].toSorted((a, b) => a.name.localeCompare(b.name)))
+      await saved.save(
+        [...others, { id, name }].toSorted((one, other) => one.name.localeCompare(other.name)),
+      )
     },
     remove: async (id) => {
       const repos = await saved.load()
       await saved.save(repos.map((one) => (one.id === id ? { ...one, isRemoved: true } : one)))
     },
-    loadRemoved: async () =>
-      (await saved.load()).filter((one) => !isChosen(one)).map((repo) => sourceFrom(repo, null)),
+    loadRemoved: async () => {
+      const repos = await saved.load()
+      return repos.filter((one) => !isChosen(one)).map((repository) => sourceFrom(repository, null))
+    },
   }
 }

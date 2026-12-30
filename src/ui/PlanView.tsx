@@ -1,20 +1,27 @@
-import { Fragment, useEffect, useState, type DragEvent, type ReactNode } from 'react'
-import { formatDay } from '../core/day.ts'
-import { nextOpenTurn, turnsOff } from '../core/support.ts'
-import type { ProjectPlan, Period, PlannedProject } from '../core/model.ts'
-import { currentPeriod, leftOver } from '../core/periods.ts'
-import { byPriority, projectState, movedOutOf } from '../core/planning.ts'
-import { progressOn } from '../core/progress.ts'
-import { healthOf, overviewOf, signalsFor, type Health } from '../core/signals.ts'
-import { runningInto } from '../core/staffing.ts'
-import { ByPerson, gapSummary, overloadedIn, peopleIn } from './ByPerson.tsx'
-import { ByPriority, DRAGGED_PROJECT, datesText, remarkOn, staffText } from './ByPriority.tsx'
-import { draftText, placeOf } from './ProjectBar.tsx'
 import {
-  HiddenProjects,
+  type DragEvent,
+  Fragment,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useState,
+} from 'react'
+import { formatDay } from '../core/day.ts'
+import type { Period, PlannedProject, ProjectPlan } from '../core/model.ts'
+import { currentPeriod, leftOver } from '../core/periods.ts'
+import { byPriority, movedOutOf, projectState } from '../core/planning.ts'
+import { progressOn } from '../core/progress.ts'
+import { type Health, healthOf, overviewOf, signalsFor } from '../core/signals.ts'
+import { runningInto } from '../core/staffing.ts'
+import { nextOpenTurn, turnsOff } from '../core/support.ts'
+import { ByPerson, gapSummary, overloadedIn, peopleIn } from './ByPerson.tsx'
+import { ByPriority, datesText, DRAGGED_PROJECT, remarkOn, staffText } from './ByPriority.tsx'
+import {
+  Arrow,
+  hasLeft,
   hiddenIn,
   hiddenNow,
-  Arrow,
+  HiddenProjects,
   NobodyYet,
   ownerText,
   peopleCount,
@@ -24,20 +31,23 @@ import {
   Signals,
   spanText,
 } from './parts.tsx'
-import { NewProjectDialog, PeriodDialog } from './PlanDialogs.tsx'
 import { carryOver, moveToPeriod } from './planChanges.ts'
+import { NewProjectDialog, PeriodDialog } from './PlanDialogs.tsx'
+import { draftText, placeOf } from './ProjectBar.tsx'
 import {
-  projectHref,
+  elementWithId,
+  fieldNamed,
   focusNext,
   focusSoon,
   forgetSuggestion,
   goTo,
+  type Grouping,
   leaveSuggestion,
   planHref,
+  projectHref,
   wasSuggesting,
-  type Grouping,
 } from './route.ts'
-import { SuggestDialog, type Freed } from './SuggestDialog.tsx'
+import { type Freed, SuggestDialog } from './SuggestDialog.tsx'
 import { awayText, SupportTurns, turnField } from './SupportTurns.tsx'
 import { Axis, Legend } from './timeline.tsx'
 import { useBarDrag } from './useBarDrag.ts'
@@ -61,11 +71,11 @@ const Summary = ({
   workspace: Workspace
   onGoToTurn: (field: string) => void
   onGoToPerson: (personId: string) => void
-}) => {
+}): ReactElement | null => {
   const overview = overviewOf(period, workspace)
   const { delivered, late, attention, unplanned, undated, early } = overview
   const total = Object.values(overview).reduce((sum, count) => sum + count, 0)
-  const before = (health: Health) =>
+  const before = (health: Health): number =>
     unfinished.filter((one) => healthOf(one, workspace) === health).length
   const [lateBefore, attentionBefore] = [before('late'), before('attention')]
   const troubled = [
@@ -74,7 +84,9 @@ const Summary = ({
       `${attentionBefore} ${attentionBefore === 1 ? 'needs' : 'need'} attention`,
   ].filter((one) => one !== false)
   const moved = movedOutOf(period, workspace.projects).length
-  if (total + moved + unfinished.length === 0) return null
+  if (total + moved + unfinished.length === 0) {
+    return null
+  }
   const open = total - delivered + moved
   // Once a period is over, nothing in it can be on track or start.
   const isOver = period.endOn < workspace.today
@@ -121,7 +133,7 @@ const Summary = ({
             type="button"
             className="quiet"
             onClick={() => {
-              const list = document.getElementById(LEFT_OVER_ID)
+              const list = elementWithId(LEFT_OVER_ID)
               list?.focus({ preventScroll: true })
               list?.scrollIntoView({ block: 'start' })
             }}
@@ -188,7 +200,7 @@ const MovedOn = ({
 }: {
   projects: readonly PlannedProject[]
   workspace: Workspace
-}) => (
+}): ReactElement => (
   <section className="page">
     <h2>Not finished in this period, and moved on</h2>
     <ul className="backlog">
@@ -232,7 +244,7 @@ const ProjectsToAdd = ({
   period: Period
   workspace: Workspace
   children?: ReactNode
-}) => {
+}): ReactElement => {
   const [isTarget, setIsTarget] = useState(false)
   return (
     <section
@@ -240,12 +252,16 @@ const ProjectsToAdd = ({
       data-target={isTarget ? '' : undefined}
       {...(onDropProject && {
         onDragOver: (event: DragEvent) => {
-          if (!event.dataTransfer.types.includes(DRAGGED_PROJECT)) return
+          if (!event.dataTransfer.types.includes(DRAGGED_PROJECT)) {
+            return
+          }
           event.preventDefault()
           setIsTarget(true)
         },
-        onDragLeave: ({ currentTarget, relatedTarget }: DragEvent) => {
-          if (!currentTarget.contains(relatedTarget as Node | null)) setIsTarget(false)
+        onDragLeave: (event: DragEvent) => {
+          if (hasLeft(event)) {
+            setIsTarget(false)
+          }
         },
         onDrop: (event: DragEvent) => {
           event.preventDefault()
@@ -317,14 +333,15 @@ const Timeline = ({
   period: Period
   by: Grouping
   workspace: Workspace
-}) => {
+}): ReactElement => {
   const { team, others } = peopleIn(period, workspace.projects)
   const drag = useBarDrag(workspace, period, by === 'person' ? [null, ...team, ...others] : [])
   const { draft } = drag
-  const gaps = by === 'person' && team.length > 0 && gapSummary(workspace, period)
+  const gaps = by === 'person' && team.length > 0 ? gapSummary(workspace, period) : ''
   const before = workspace.projects.find(({ project }) => project.id === draft?.projectId)
   const place = before && placeOf(before, period, workspace)
-  const said = draft?.isKeyboard && place ? draftText(before, place, draft, workspace) : null
+  const said =
+    place && draft?.isKeyboard === true ? draftText(before, place, draft, workspace) : null
   const shared = { period, workspace, drag }
   const running = runningInto(period, workspace)
   const isEmpty = projects.length === 0 && by === 'priority'
@@ -348,7 +365,7 @@ const Timeline = ({
             </a>
           ))}
         </nav>
-        {gaps && <p>{gaps}</p>}
+        {gaps !== '' && <p>{gaps}</p>}
       </div>
       <HiddenProjects plans={hidden} workspace={workspace} />
       {!isOver && team.length === 0 && <NobodyYet team={period.team} />}
@@ -416,27 +433,24 @@ export const PlanView = ({
   selection: Selection
   freed: readonly Freed[]
   onFree: (freed: readonly Freed[]) => void
-}) => {
+}): ReactElement => {
   const { projects, today } = workspace
   const place = `${by} ${period.id}`
   const [dialog, setDialog] = useDialog<'project' | 'period' | 'suggest' | 'turns'>(
     place,
     wasSuggesting() ? 'suggest' : null,
   )
-  const close = () => {
+  const close = (): void => {
     setDialog(null)
-    // After coming back to the suggestion, there is no button that opened it.
-    if (dialog === 'suggest') {
-      onFree([])
-      focusSoon(() =>
-        document.activeElement === document.body
-          ? (document.getElementsByName('suggest')[0] ?? null)
-          : null,
-      )
+    if (dialog !== 'suggest') {
+      return
     }
+    onFree([])
+    // After coming back to the suggestion, there is no button that opened it.
+    focusSoon(() => (document.activeElement === document.body ? fieldNamed('suggest') : null))
   }
   useEffect(forgetSuggestion, [place])
-  const goByPerson = (target: Parameters<typeof focusSoon>[0]) => {
+  const goByPerson = (target: Parameters<typeof focusSoon>[0]): void => {
     if (by === 'person') {
       focusSoon(target)
       return
@@ -445,18 +459,22 @@ export const PlanView = ({
     goTo(planHref(period.id, 'person'))
   }
   /** To a field of the support turns, which are below the rows of people. */
-  const goToTurn = (field: string) => {
+  const goToTurn = (field: string): void => {
     goByPerson(field)
   }
-  const goToPerson = (personId: string) => {
+  const goToPerson = (personId: string): void => {
     goByPerson(() =>
       document.querySelector<HTMLElement>(`[data-row="${CSS.escape(personId)}"] button`),
     )
   }
-  const leaveForTurn = (field: string) => {
-    if (by === 'priority') leaveSuggestion()
+  const leaveForTurn = (field: string): void => {
+    if (by === 'priority') {
+      leaveSuggestion()
+    }
     // The suggestion waits, without another dialog.
-    else setDialog('turns')
+    else {
+      setDialog('turns')
+    }
     goToTurn(field)
   }
   const index = periods.indexOf(period)
@@ -603,7 +621,9 @@ export const PlanView = ({
           workspace={workspace}
           onDropProject={(projectId) => {
             const dropped = inPeriod.find(({ project }) => project.id === projectId)
-            if (dropped) void moveToPeriod(workspace, dropped, null)
+            if (dropped) {
+              void moveToPeriod(workspace, dropped, null)
+            }
           }}
         />
       )}

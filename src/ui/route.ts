@@ -35,8 +35,8 @@ export const NOBODY = 'nobody'
 export const slugFor = (id: string): string =>
   id
     .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, '-')
-    .replaceAll(/^-|-$/g, '')
+    .replaceAll(/[^a-z0-9]+/gu, '-')
+    .replaceAll(/^-|-$/gu, '')
 
 export const planHref = (periodId: string, by: Grouping): string =>
   `#${by === 'person' ? 'people' : 'plan'}-${slugFor(periodId)}`
@@ -44,13 +44,13 @@ export const teamHref = (teamId: string): string => `#team-${slugFor(teamId)}`
 /** A slug never has two hyphens in a row, so two separate slugs, and three separate lists of them. */
 const listsOf = (...lists: (readonly string[])[]): string =>
   lists
-    .map((ids) => ids.map(slugFor).join('--'))
+    .map((ids) => ids.map((id) => slugFor(id)).join('--'))
     .join('---')
-    .replace(/-+$/, '')
+    .replace(/-+$/u, '')
 export const slugsIn = (list: string | null): string[] => list?.split('--') ?? []
 
 type Filter = { who?: readonly string[]; projectIds?: readonly string[]; taker?: string | null }
-const takers = (taker: string | null) => (taker === null ? [] : [taker])
+const takers = (taker: string | null): string[] => (taker === null ? [] : [taker])
 
 /** The issues of every active project of a team, or only those of some people or projects. */
 export const boardHref = (
@@ -71,11 +71,11 @@ export const HOME_HREF = '#'
 export const SOURCES_HREF = '#sources'
 
 export const goTo = (href: string): void => {
-  window.location.hash = href
+  globalThis.location.hash = href
 }
 /** Without a step for Back. */
 export const replaceWith = (href: string): void => {
-  window.location.replace(href)
+  globalThis.location.replace(href)
 }
 
 /** What the browser's history keeps about a screen, besides its link. */
@@ -90,11 +90,11 @@ type Kept = {
   isWhole?: boolean
 }
 const kept = (): Kept => {
-  const state: unknown = window.history.state
+  const state: unknown = globalThis.history.state
   return typeof state === 'object' && state !== null ? state : {}
 }
 const keep = (more: Kept): void => {
-  window.history.replaceState({ ...kept(), ...more }, '')
+  globalThis.history.replaceState({ ...kept(), ...more }, '')
 }
 /** Back and forward go to a visited screen, and the browser knows its place on the page. */
 export const isFirstVisit = (): boolean => kept().isVisited !== true
@@ -104,7 +104,9 @@ export const visit = (): void => {
 export const wasSuggesting = (): boolean => kept().isSuggesting === true
 /** Once the suggestion is open again, closing it is enough. */
 export const forgetSuggestion = (): void => {
-  if (wasSuggesting()) keep({ isSuggesting: false })
+  if (wasSuggesting()) {
+    keep({ isSuggesting: false })
+  }
 }
 let nextFromSuggestion = 0
 /** Right before a link in the suggestion opens, so that Back opens the suggestion again. */
@@ -118,13 +120,15 @@ export const goOnFromSuggestion = (): void => {
   nextFromSuggestion = steps === 0 ? 0 : steps + 1
 }
 export const goBackToSuggestion = (): void => {
-  window.history.go(-(kept().fromSuggestion ?? 1))
+  globalThis.history.go(-(kept().fromSuggestion ?? 1))
 }
 
 /** Saves a field, or a bar that the keys have moved, as if the person left it. */
 export const leaveField = (): void => {
   const field = document.activeElement
-  if (!(field instanceof HTMLElement)) return
+  if (!(field instanceof HTMLElement)) {
+    return
+  }
   field.blur()
   // Chrome does nothing when the calendar button inside a date has the focus.
   if (document.activeElement === field) {
@@ -132,81 +136,109 @@ export const leaveField = (): void => {
   }
 }
 
+/** The first field with this name, on the screen or in a dialog above it. */
+export const fieldNamed = (name: string): HTMLElement | null =>
+  document.querySelector<HTMLElement>(`[name="${CSS.escape(name)}"]`)
+export const elementWithId = (id: string): HTMLElement | null =>
+  document.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`)
+
 type Target = string | (() => HTMLElement | null)
 
 /** Once the screen is up to date, goes to a field, or to anything else that can be found then. */
 export const focusSoon = (find: Target): void => {
   setTimeout(() => {
-    const found = typeof find === 'string' ? document.getElementsByName(find)[0] : find()
+    const found = typeof find === 'string' ? fieldNamed(find) : find()
     found?.focus()
   })
 }
 /** The same on the next screen. */
 export const focusNext = (find: Target | undefined): void => {
-  if (find === undefined) return
-  const focus = () => {
+  if (find === undefined) {
+    return
+  }
+  const focus = (): void => {
     focusSoon(find)
   }
-  window.addEventListener('hashchange', focus, { once: true })
+  globalThis.addEventListener('hashchange', focus, { once: true })
 }
 
 export const parseRoute = (hash: string): Route => {
-  const [, view, rest = null] = /^#([a-z]+)(?:-(.+))?$/.exec(hash) ?? []
+  const [, view, rest = null] = /^#([a-z]+)(?:-(.+))?$/u.exec(hash) ?? []
   const [first = '', projects = '', last = ''] = rest?.split('---') ?? []
   const [slug = null, ...people] = first === '' ? [] : first.split('--')
+  if (view === 'team') {
+    return { view, slug }
+  }
+  if (view === 'sources') {
+    return { view, slug: null }
+  }
   const who = people.length === 0 ? null : people.join('--')
   const taker = last === '' ? null : last
-  if (view === 'team') return { view, slug }
-  if (view === 'sources') return { view, slug: null }
-  if (view === 'board')
+  if (view === 'board') {
     return { view, slug, who, projects: projects === '' ? null : projects, taker }
-  if (view === 'issues' && slug !== null) return { view, slug, who, taker }
-  if ((view === 'project' || view === 'issue') && slug !== null) return { view, slug }
-  if (view === 'people') return { view: 'plan', by: 'person', slug }
+  }
+  if (slug !== null && view === 'issues') {
+    return { view, slug, who, taker }
+  }
+  if (slug !== null && (view === 'project' || view === 'issue')) {
+    return { view, slug }
+  }
+  if (view === 'people') {
+    return { view: 'plan', by: 'person', slug }
+  }
   return { view: 'plan', by: 'priority', slug: view === 'plan' ? slug : null }
 }
 
 /** The link of the screen that an issue is above, or `null` when it has a page of its own. */
-const behindNow = (): string | null => (kept().isWhole ? null : (kept().behind ?? null))
+const behindNow = (): string | null => (kept().isWhole === true ? null : (kept().behind ?? null))
 /** Gives the open issue the whole page, or takes that back. Its link is the same, and Back goes where it always did. */
 export const showWhole = (isWhole: boolean): void => {
   keep({ isWhole })
-  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  globalThis.dispatchEvent(new HashChangeEvent('hashchange'))
 }
 
 /** An issue stays above its first screen, or on a page of its own when someone followed a link to it. */
-const startIssue = (from: string | null) => {
-  if (kept().behind !== undefined || kept().isWhole !== undefined) return
+const startIssue = (from: string | null): void => {
+  if (kept().behind !== undefined || kept().isWhole !== undefined) {
+    return
+  }
   keep(from === null ? { isWhole: true } : { behind: from })
 }
 
 const subscribe = (onChange: () => void) => {
-  const isIssue = () => parseRoute(window.location.hash).view === 'issue'
-  let last = isIssue() ? null : window.location.hash
-  if (isIssue()) startIssue(null)
-  const follow = () => {
+  const isIssue = (): boolean => parseRoute(globalThis.location.hash).view === 'issue'
+  let last = isIssue() ? null : globalThis.location.hash
+  if (isIssue()) {
+    startIssue(null)
+  }
+  const follow = (): void => {
     // Leaving a field saves it, and so does leaving a bar that the keys have moved. But React does
     // not hear that once it is gone. A checkbox has nothing left to save, and can lead to a screen
     // that still has it.
-    if (document.activeElement?.matches("input:not([type='checkbox']), textarea, .bar"))
+    if (document.activeElement?.matches("input:not([type='checkbox']), textarea, .bar") === true) {
       leaveField()
+    }
     // This one is a new screen, so nothing is kept about it yet.
     if (nextFromSuggestion > 0) {
-      window.history.replaceState({ fromSuggestion: nextFromSuggestion }, '')
+      globalThis.history.replaceState({ fromSuggestion: nextFromSuggestion }, '')
     }
     nextFromSuggestion = 0
-    if (!isIssue()) last = window.location.hash
+    if (!isIssue()) {
+      last = globalThis.location.hash
+    }
     // Kept in the browser's history, so that back and forward find it too.
-    else startIssue(last)
+    else {
+      startIssue(last)
+    }
     onChange()
   }
-  window.addEventListener('hashchange', follow)
+  globalThis.addEventListener('hashchange', follow)
   return () => {
-    window.removeEventListener('hashchange', follow)
+    globalThis.removeEventListener('hashchange', follow)
   }
 }
 
-export const useHash = (): string => useSyncExternalStore(subscribe, () => window.location.hash)
+export const useHash = (): string => useSyncExternalStore(subscribe, () => globalThis.location.hash)
 export const useBehind = (): string | null => useSyncExternalStore(subscribe, behindNow)
 /** Whether the open issue was opened from another screen, also when it has the whole page. */
 export const useHasBehind = (): boolean =>

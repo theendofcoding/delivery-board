@@ -1,5 +1,6 @@
 /** The parts of the timeline: one period, from left to right. */
-import { addDays, daysBetween, formatDay, type Day } from '../core/day.ts'
+import type { ReactElement } from 'react'
+import { addDays, type Day, daysBetween, formatDay } from '../core/day.ts'
 import type { Period } from '../core/model.ts'
 
 /** Dates on the timeline are whole weeks apart, and never more than this many. */
@@ -27,10 +28,10 @@ export const spanIn = (period: Period, from: Day, to: Day): { left: string; widt
 
 const isIn = (period: Period, day: Day): boolean => day >= period.startOn && day <= period.endOn
 
-export const Axis = ({ period, today }: { period: Period; today: Day }) => {
+export const Axis = ({ period, today }: { period: Period; today: Day }): ReactElement => {
   const step = Math.ceil(lengthOf(period) / 7 / MAX_TICKS) * 7
   const ticks = Math.ceil(lengthOf(period) / step)
-  const showToday = isIn(period, today)
+  const hasToday = isIn(period, today)
   return (
     <div className="axis" aria-hidden="true">
       <div className="track">
@@ -40,7 +41,7 @@ export const Axis = ({ period, today }: { period: Period; today: Day }) => {
             <span
               key={day}
               className={
-                showToday && isCrowded(positionIn(period, day) - positionIn(period, today))
+                hasToday && isCrowded(positionIn(period, day) - positionIn(period, today))
                   ? 'tick crowded'
                   : 'tick'
               }
@@ -49,7 +50,7 @@ export const Axis = ({ period, today }: { period: Period; today: Day }) => {
               {formatDay(day, today)}
             </span>
           ))}
-        {showToday && (
+        {hasToday && (
           <span className="tick now" style={{ left: `${positionIn(period, today)}%` }}>
             Today
           </span>
@@ -59,13 +60,19 @@ export const Axis = ({ period, today }: { period: Period; today: Day }) => {
   )
 }
 
-export const TodayLine = ({ period, today }: { period: Period; today: Day }) =>
+export const TodayLine = ({
+  period,
+  today,
+}: {
+  period: Period
+  today: Day
+}): false | ReactElement =>
   isIn(period, today) && (
     <span className="now" aria-hidden="true" style={{ left: `${positionIn(period, today)}%` }} />
   )
 
 /** What the colors and lines of the timeline mean. The styles leave out what is not on screen. */
-export const Legend = () => (
+export const Legend = (): ReactElement => (
   <ul className="key" aria-label="Legend">
     <li data-mark="planned">
       <span className="bar planned" /> Planned

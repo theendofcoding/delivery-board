@@ -1,38 +1,46 @@
 // @vitest-environment happy-dom
 /** Tags people in the texts of an issue. */
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { UserEvent } from '@testing-library/user-event'
 import type { Editor } from '@tiptap/react'
 import { expect, it, vi } from 'vitest'
 import { issueHref } from './route.ts'
-import { open, services, setUp, typeIn } from './testing.tsx'
+import { firstOf, open, pause, services, setUp, typeIn } from './testing.tsx'
 
 setUp()
 
 const TITLE = 'Remove personal data from exports'
-const openIssue = async () => {
+type OpenIssue = {
+  user: UserEvent
+  id: string
+  /** The last comment that the tracker has now. */
+  last: () => Promise<string | undefined>
+}
+const openIssue = async (): Promise<OpenIssue> => {
   const { issues } = await services.tracker.load()
   const id = issues.find(({ title }) => title === TITLE)?.id ?? ''
   const user = await open(issueHref(id), TITLE)
   await screen.findByText('Tom Becker', { selector: 'strong' })
-  const last = async () => (await services.tracker.loadDetails(id, 100)).comments.at(-1)?.text
+  const last = async (): Promise<string | undefined> =>
+    (await services.tracker.loadDetails(id, 100)).comments.at(-1)?.text
   return { user, id, last }
 }
 const FIELD = 'Add a comment'
-const list = () => within(screen.getByRole('listbox', { name: 'People to tag' }))
-const names = () =>
-  list()
+const list = (): HTMLElement => screen.getByRole('listbox', { name: 'People to tag' })
+const names = (): string[] =>
+  within(list())
     .getAllByRole('option')
     .map(({ textContent }) => textContent)
-const expectNoList = () => {
+const expectNoList = (): void => {
   expect(screen.queryByRole('listbox')).toBeNull()
 }
 
 it('offers the team after an “@”, and puts in who someone chooses with the keys', async () => {
   const { user, last } = await openIssue()
   await typeIn(FIELD, 'Hi @')
-  expect(names().slice(0, 2)).toEqual(['Priya Nairpriya-nair', 'Marc Tremblaymarc-tremblay'])
+  expect(names().slice(0, 2)).toStrictEqual(['Priya Nairpriya-nair', 'Marc Tremblaymarc-tremblay'])
   await typeIn(FIELD, 'marc')
-  expect(names()).toEqual(['Marc Tremblaymarc-tremblay'])
+  expect(names()).toStrictEqual(['Marc Tremblaymarc-tremblay'])
   await user.keyboard('{Enter}')
   expectNoList()
   const field = screen.getByLabelText(FIELD)
@@ -49,14 +57,14 @@ it('goes through the list with the arrows, and says so to a screen reader', asyn
   const { user } = await openIssue()
   await typeIn(FIELD, '@')
   const field = screen.getByLabelText(FIELD)
-  const chosen = () => list().getByRole('option', { selected: true })
+  const chosen = (): HTMLElement => within(list()).getByRole('option', { selected: true })
   expect(field.getAttribute('aria-activedescendant')).toBe(chosen().id)
   await user.keyboard('{ArrowDown}')
   expect(chosen().textContent).toContain('Marc Tremblay')
   expect(field.getAttribute('aria-activedescendant')).toBe(chosen().id)
   await user.keyboard('{ArrowUp}{ArrowUp}')
-  expect(chosen()).toBe(list().getAllByRole('option').at(-1))
-  await user.click(list().getByRole('option', { name: /Ana Souza/ }))
+  expect(chosen()).toBe(within(list()).getAllByRole('option').at(-1))
+  await user.click(within(list()).getByRole('option', { name: /Ana Souza/u }))
   expect(field.textContent).toBe('@ana-souza ')
   expect(field.hasAttribute('aria-activedescendant')).toBe(false)
 })
@@ -65,7 +73,7 @@ it('also finds someone in the tracker without any work here', async () => {
   await openIssue()
   await typeIn(FIELD, '@tomas')
   expectNoList()
-  await screen.findByRole('option', { name: /Tomás Rivera/ })
+  await screen.findByRole('option', { name: /Tomás Rivera/u })
 })
 
 it('closes only the list with Escape, and leaves it closed for that name', async () => {
@@ -92,7 +100,9 @@ it('opens the list from the toolbar', async () => {
   const { user } = await openIssue()
   await typeIn(FIELD, 'Ask')
   const editor = screen.getByLabelText(FIELD).closest<HTMLElement>('.editor')
-  if (!editor) throw new Error('No editor')
+  if (!editor) {
+    throw new Error('No editor')
+  }
   await user.click(within(editor).getByRole('button', { name: 'Tag someone' }))
   expect(names().length).toBeGreaterThan(0)
   await user.keyboard('{Tab}')
@@ -106,9 +116,9 @@ it('marks only who the tracker says is tagged, and nothing in code', async () =>
     'Ask @ana-souza, not @types/node or `@tom-becker`\n\n```\n@wei-chen\n```',
   )
   fireEvent(document, new Event('visibilitychange'))
-  const text = await screen.findByText(/^Ask/)
+  const text = await screen.findByText(/^Ask/u)
   const tags = [...(text.closest('.formatted')?.querySelectorAll('.tag') ?? [])]
-  expect(tags.map(({ textContent }) => textContent)).toEqual(['@ana-souza'])
+  expect(tags.map(({ textContent }) => textContent)).toStrictEqual(['@ana-souza'])
   expect(text.textContent).toBe('Ask @ana-souza, not @types/node or @tom-becker')
 })
 
@@ -120,7 +130,7 @@ it('goes on without the tracker when it cannot search', async () => {
   await waitFor(() => {
     expect(failed).toHaveBeenCalled()
   })
-  expect(names()).toEqual(['Marc Tremblaymarc-tremblay'])
+  expect(names()).toStrictEqual(['Marc Tremblaymarc-tremblay'])
 })
 
 it('leaves the chosen words in place when someone tags from the toolbar, and has no tags in code', async () => {
@@ -128,7 +138,7 @@ it('leaves the chosen words in place when someone tags from the toolbar, and has
   await typeIn(FIELD, 'Ask Marc')
   const field = screen.getByLabelText<HTMLElement & { editor?: Editor }>(FIELD)
   const { editor } = field
-  const button = () =>
+  const button = (): HTMLElement =>
     within(field.closest<HTMLElement>('.editor') ?? document.body).getByRole('button', {
       name: 'Tag someone',
     })
@@ -153,7 +163,7 @@ it('has no list in the middle of a name, and marks someone without work here in 
   await services.tracker.addComment(id, '@grace-okafor yes')
   fireEvent(document, new Event('visibilitychange'))
   await screen.findByText('@grace-okafor')
-  await user.click(screen.getAllByRole('button', { name: 'Edit your comment' })[0] as Element)
+  await user.click(firstOf(screen.getAllByRole('button', { name: 'Edit your comment' })))
   const field = screen.getByLabelText<HTMLElement & { editor?: Editor }>('Your comment')
   expect(field.querySelector('.tag')?.textContent).toBe('@grace-okafor')
   act(() => {
@@ -168,7 +178,7 @@ it('opens the list for an “@” right before a word, also from the toolbar', a
   const { user } = await openIssue()
   await typeIn(FIELD, 'please')
   const field = screen.getByLabelText<HTMLElement & { editor?: Editor }>(FIELD)
-  const goToStart = () => {
+  const goToStart = (): void => {
     act(() => {
       field.editor?.commands.setTextSelection(1)
     })
@@ -181,7 +191,7 @@ it('opens the list for an “@” right before a word, also from the toolbar', a
   goToStart()
   const editor = within(field.closest<HTMLElement>('.editor') ?? document.body)
   await user.click(editor.getByRole('button', { name: 'Tag someone' }))
-  await user.click(list().getByRole('option', { name: /Ana Souza/ }))
+  await user.click(within(list()).getByRole('option', { name: /Ana Souza/u }))
   expect(field.textContent).toBe('@ana-souza @marc-tremblay please')
 })
 
@@ -215,10 +225,12 @@ it('keeps the first one first when the tracker finds more people', async () => {
   const { user } = await openIssue()
   const { people } = await services.planStore.load()
   const priya = people.find(({ name }) => name === 'Priya Nair')
-  if (!priya) throw new Error('No Priya')
+  if (!priya) {
+    throw new Error('No Priya')
+  }
   vi.spyOn(services.tracker, 'findPeople').mockResolvedValue([priya])
   await typeIn(FIELD, '@tom')
-  await screen.findByRole('option', { name: /Priya Nair/ })
+  await screen.findByRole('option', { name: /Priya Nair/u })
   await user.keyboard('{Enter}')
   expect(screen.getByLabelText(FIELD).textContent).toBe('@tom-becker ')
 })
@@ -234,8 +246,11 @@ it.each(['typing', 'the toolbar'])('tags someone after a pasted link with %s', a
     clipboardData: { files: [], getData: (type: string) => (type === 'text/plain' ? address : '') },
   })
   await screen.findByRole('link', { name: address })
-  if (way === 'typing') for (const letter of ' @') await typeIn(FIELD, letter)
-  else {
+  if (way === 'typing') {
+    for (const letter of ' @') {
+      await typeIn(FIELD, letter)
+    }
+  } else {
     const editor = within(field.closest<HTMLElement>('.editor') ?? document.body)
     await user.click(editor.getByRole('button', { name: 'Tag someone' }))
   }
@@ -261,11 +276,11 @@ it('finds a name with a hyphen, letter by letter', async () => {
   const marie = { id: 'marie', name: 'Marie-Ève Roy', handle: 'mroy' }
   const find = vi.spyOn(services.tracker, 'findPeople').mockResolvedValue([marie])
   await typeIn(FIELD, '@marie')
-  await screen.findByRole('option', { name: /Marie-Ève Roy/ })
+  await screen.findByRole('option', { name: /Marie-Ève Roy/u })
   find.mockResolvedValue([])
   for (const letter of '-eve') {
     await typeIn(FIELD, letter)
-    expect(list().getAllByRole('option')).toHaveLength(1)
+    expect(within(list()).getAllByRole('option')).toHaveLength(1)
   }
   await user.keyboard('{Enter}')
   expect(screen.getByLabelText(FIELD).textContent).toBe('@mroy ')
@@ -293,7 +308,7 @@ it('shows who someone is with a click on their tag, or on their name', async () 
   )
   await user.click(screen.getByRole('button', { name: 'Priya Nair' }))
   const priya = within(screen.getByLabelText('Priya Nair', { selector: '[popover]' }))
-  priya.getByText(/^Core team, on support until/)
+  priya.getByText(/^Core team, on support until/u)
   expect(screen.queryByLabelText('Tom Becker', { selector: '[popover]' })).toBeNull()
 })
 
@@ -317,7 +332,9 @@ it('has no card for a bot, and shows a letter when a picture does not load', asy
   expect(bot?.querySelector('.face')?.textContent).toBe('d')
   const priya = screen.getByRole('button', { name: 'Priya Nair' }).closest('li')
   const picture = priya?.querySelector('img')
-  if (!picture) throw new Error('No picture')
+  if (!picture) {
+    throw new Error('No picture')
+  }
   expect(picture.src).toBe('https://example.com/priya-nair.png')
   fireEvent.error(picture)
   expect(priya?.querySelector('.face')?.textContent).toBe('P')
@@ -336,7 +353,9 @@ it('keeps the issues of someone folded, says how many there are, and has the nam
   vi.spyOn(services.tracker, 'loadDetails').mockImplementation(async (id, count) => {
     const details = await load(id, count)
     const [first, ...rest] = details.comments
-    if (!first) throw new Error('No comment')
+    if (!first) {
+      throw new Error('No comment')
+    }
     return {
       ...details,
       comments: [{ ...first, author: 'Olga Weber', authorHandle: 'olga' }, ...rest],
@@ -353,10 +372,10 @@ it('keeps the issues of someone folded, says how many there are, and has the nam
   expect(tom.getAllByRole('listitem').length).toBe(5)
   // Folding it does not close the card.
   await user.click(summary)
-  await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  await pause(50)
   tom.getByText('@tom-becker')
   await user.click(screen.getByRole('button', { name: 'Olga Weber' }))
   const olga = within(screen.getByLabelText('Olga Weber', { selector: '[popover]' }))
   olga.getByText('@olga')
-  expect(olga.queryAllByRole('link')).toEqual([])
+  expect(olga.queryAllByRole('link')).toStrictEqual([])
 })

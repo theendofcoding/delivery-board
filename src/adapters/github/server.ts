@@ -9,17 +9,13 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import path from 'node:path'
+import { text as textOf } from 'node:stream/consumers'
 import type { Plugin } from 'vite'
-
-const bodyOf = async (request: IncomingMessage): Promise<string> => {
-  const chunks: Buffer[] = []
-  for await (const chunk of request) chunks.push(chunk as Buffer)
-  return Buffer.concat(chunks).toString()
-}
+import { isNormalizedError, noThrow } from '../../noThrow.ts'
 
 /** Runs the `gh` program with this text as its input. */
-const runGh = (
+const runGh = async (
   options: readonly string[],
   input: string,
   folder?: string,
@@ -43,7 +39,9 @@ const askGitHub = async (question: string): Promise<string> => {
   const options = ['api', 'graphql', '-H', 'X-Github-Next-Global-ID: 1', '--input', '-']
   const { answer, problem } = await runGh(options, question)
   // Also when GitHub refuses, it says why in its answer.
-  if (answer === '') throw new Error(problem)
+  if (answer === '') {
+    throw new Error(problem)
+  }
   return answer
 }
 
@@ -54,15 +52,37 @@ type WithImages = {
   text: string
   files: { name: string; data: string }[]
 }
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null
+const isFile = (value: unknown): value is WithImages['files'][number] =>
+  isRecord(value) && typeof value.name === 'string' && typeof value.data === 'string'
+const isWithImages = (value: unknown): value is WithImages =>
+  isRecord(value) &&
+  typeof value.repo === 'string' &&
+  typeof value.number === 'number' &&
+  (value.part === 'comment' || value.part === 'description') &&
+  typeof value.text === 'string' &&
+  Array.isArray(value.files) &&
+  value.files.every((one) => isFile(one))
 /** `gh` reads images from files, uploads them, and puts their new address in the text. */
 const saveWithImages = async (request: string): Promise<string> => {
-  const { repo, number, part, text, files } = JSON.parse(request) as WithImages
+  const question: unknown = JSON.parse(request)
+  if (!isWithImages(question)) {
+    throw new Error('Unknown question')
+  }
+  const { repo, number, part, text, files } = question
   // Only what `gh` cannot take for an option of its own.
-  if (!Number.isInteger(number) || number < 1) throw new Error('Unknown issue')
-  if (files.some(({ name }) => !/^image-\d+\.[a-z]+$/.test(name))) throw new Error('Unknown file')
-  const folder = await mkdtemp(join(tmpdir(), 'plankeeper-'))
-  try {
-    await Promise.all(files.map(({ name, data }) => writeFile(join(folder, name), data, 'base64')))
+  if (!Number.isSafeInteger(number) || number < 1) {
+    throw new Error('Unknown issue')
+  }
+  if (files.some(({ name }) => !/^image-\d+\.[a-z]+$/u.test(name))) {
+    throw new Error('Unknown file')
+  }
+  const folder = await mkdtemp(path.join(tmpdir(), 'plankeeper-'))
+  const saved = await noThrow(async () => {
+    await Promise.all(
+      files.map(async ({ name, data }) => writeFile(path.join(folder, name), data, 'base64')),
+    )
     const { code, problem } = await runGh(
       [
         'issue',
@@ -75,41 +95,56 @@ const saveWithImages = async (request: string): Promise<string> => {
       text,
       folder,
     )
-    if (code !== 0) throw new Error(problem)
+    if (code !== 0) {
+      throw new Error(problem)
+    }
     return 'null'
-  } finally {
-    await rm(folder, { recursive: true })
+  })
+  await rm(folder, { recursive: true })
+  if (isNormalizedError(saved)) {
+    throw saved
   }
+  return saved
 }
 
 type Handler = (request: IncomingMessage, response: ServerResponse, next: () => void) => void
 
 const handlerFor = (folder: string): Handler => {
   const answerTo = async (request: IncomingMessage): Promise<string> => {
-    if (request.url === '/github') return askGitHub(await bodyOf(request))
-    if (request.url === '/images') return saveWithImages(await bodyOf(request))
-    const [, name] = /^\/saved\/([a-z]+)$/.exec(request.url ?? '') ?? []
-    if (name === undefined) throw new Error('Unknown address')
-    const file = join(folder, `${name}.json`)
+    if (request.url === '/github') {
+      return askGitHub(await textOf(request))
+    }
+    if (request.url === '/images') {
+      return saveWithImages(await textOf(request))
+    }
+    const [, name] = /^\/saved\/([a-z]+)$/u.exec(request.url ?? '') ?? []
+    if (name === undefined) {
+      throw new Error('Unknown address')
+    }
+    const file = path.join(folder, `${name}.json`)
     if (request.method === 'GET') {
-      return readFile(file, 'utf8').catch((reason: unknown) => {
-        if ((reason as NodeJS.ErrnoException).code === 'ENOENT') return 'null'
-        throw reason
-      })
+      const content = await noThrow(async () => readFile(file, 'utf8'))
+      if (!isNormalizedError(content)) {
+        return content
+      }
+      if (isRecord(content.cause) && content.cause.code === 'ENOENT') {
+        return 'null'
+      }
+      throw content
     }
     // In two steps, so that a file is never half written. Two saves can come at once.
     const draft = `${file}.${randomUUID()}`
     await mkdir(folder, { recursive: true })
-    await writeFile(draft, await bodyOf(request))
+    await writeFile(draft, await textOf(request))
     await rename(draft, file)
     return 'null'
   }
   return (request, response, next) => {
-    if (!/^\/(github|images|saved\/)/.test(request.url ?? '')) {
+    if (!/^\/(?:github|images|saved\/)/u.test(request.url ?? '')) {
       next()
       return
     }
-    const respond = (status: number, text: string) => {
+    const respond = (status: number, text: string): void => {
       response.writeHead(status, { 'content-type': 'application/json' }).end(text)
     }
     // Another website that is open in the same browser must not use this. Browsers only say where a
@@ -118,18 +153,19 @@ const handlerFor = (folder: string): Handler => {
       respond(403, 'null')
       return
     }
-    answerTo(request).then(
-      (text) => {
-        respond(200, text)
-      },
-      (reason: unknown) => {
-        respond(500, JSON.stringify(String(reason)))
-      },
-    )
+    const reply = async (): Promise<void> => {
+      const answer = await noThrow(async () => answerTo(request))
+      if (isNormalizedError(answer)) {
+        respond(500, JSON.stringify(String(answer.cause)))
+      } else {
+        respond(200, answer)
+      }
+    }
+    void reply()
   }
 }
 
-const FOLDER = join('.data', 'github')
+const FOLDER = path.join('.data', 'github')
 
 export const githubServer = (folder = FOLDER): Plugin => ({
   name: 'github',
@@ -144,7 +180,7 @@ export const teamServer = (page: string, folder = FOLDER): Server => {
   const handle = handlerFor(folder)
   return createServer((request, response) => {
     handle(request, response, () => {
-      const isPage = /^\/(\?.*)?$/.test(request.url ?? '')
+      const isPage = /^\/(?:\?.*)?$/u.test(request.url ?? '')
       const headers = {
         'content-type': 'text/html; charset=utf-8',
         // A browser looks for a new version each time.
@@ -152,8 +188,11 @@ export const teamServer = (page: string, folder = FOLDER): Server => {
         // Another website must not show the board inside its own page, and trick people into clicks.
         'content-security-policy': "frame-ancestors 'none'",
       }
-      if (isPage) response.writeHead(200, headers).end(page)
-      else response.writeHead(404).end()
+      if (isPage) {
+        response.writeHead(200, headers).end(page)
+      } else {
+        response.writeHead(404).end()
+      }
     })
   })
 }

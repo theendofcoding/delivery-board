@@ -1,23 +1,31 @@
 /** The two layouts of a board: a row for each project, or a column for each status. */
-import { useEffect, useEffectEvent, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import {
+  type DragEvent,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react'
 import { daysWaiting, inLane, isStarted } from '../core/board.ts'
-import { formatDay, type Day } from '../core/day.ts'
+import { type Day, formatDay } from '../core/day.ts'
 import {
   currentStatus,
-  lastMovedOn,
-  STATUS_LABELS,
-  type Project,
-  type PlannedProject,
-  type Status,
   type Issue,
+  lastMovedOn,
+  type PlannedProject,
+  type Project,
+  type Status,
+  STATUS_LABELS,
 } from '../core/model.ts'
 import { projectState } from '../core/planning.ts'
 import { areAllDone, progressOn } from '../core/progress.ts'
 import { signalsFor } from '../core/signals.ts'
 import { ALL_DONE } from './ByPriority.tsx'
-import { plural, Signals, waitingText } from './parts.tsx'
+import { hasLeft, plural, Signals, waitingText } from './parts.tsx'
 import { moveIssue, type Taker } from './planChanges.ts'
-import { projectHref, focusSoon, goTo, slugFor, issueHref } from './route.ts'
+import { elementWithId, focusSoon, goTo, issueHref, projectHref, slugFor } from './route.ts'
 import { useRemembered } from './useRemembered.ts'
 import type { Workspace } from './useWorkspace.ts'
 
@@ -31,7 +39,9 @@ export type Row = { planned: PlannedProject; issues: Issue[] }
 
 /** For a project that is on the board before it starts, without its issues to do. */
 const startText = (project: Project, today: Day): string => {
-  if (projectState(project, today) !== 'not-started') return ''
+  if (projectState(project, today) !== 'not-started') {
+    return ''
+  }
   return project.startOn === null
     ? ', not started yet'
     : `, starts ${formatDay(project.startOn, today)}`
@@ -53,7 +63,7 @@ const Card = ({
   workspace: Workspace
   onDragStart: () => void
   onDragEnd: () => void
-}) => {
+}): ReactElement => {
   const waiting = daysWaiting(issue, today)
   const movedOn = lastMovedOn(issue)
   return (
@@ -61,8 +71,11 @@ const Card = ({
       className="card"
       draggable
       onClick={({ metaKey, ctrlKey }) => {
-        if (metaKey || ctrlKey) window.open(issueHref(issue.id), '_blank')
-        else goTo(issueHref(issue.id))
+        if (metaKey || ctrlKey) {
+          window.open(issueHref(issue.id), '_blank')
+        } else {
+          goTo(issueHref(issue.id))
+        }
       }}
       onDragStart={(event) => {
         event.dataTransfer.setData('text/plain', issue.id)
@@ -115,7 +128,7 @@ export const ProjectState = ({
   /** Not on the board of some people, where a blocked issue would look like theirs, and not in a
       folded row, which says it with what it hides. */
   saysBlocked?: boolean
-}) => {
+}): ReactElement => {
   const { project, issues } = planned
   const { today } = workspace
   const { done, total } = progressOn(issues, today)
@@ -144,7 +157,7 @@ export const ProjectState = ({
 }
 
 /** What closes above a button would leave it above the screen, and the reader in another project. */
-const keepInSight = (button: HTMLElement) => {
+const keepInSight = (button: HTMLElement): void => {
   setTimeout(() => {
     button.scrollIntoView({ block: 'nearest' })
   })
@@ -156,13 +169,18 @@ const hiddenText = (issues: readonly Issue[]): string => {
   return `${plural(issues.length, 'issue')} hidden${blocked > 0 ? `, ${blocked} blocked` : ''}`
 }
 
+type Folding = {
+  isFolded: (projectId: string) => boolean
+  fold: (projectId: string, isNow: boolean) => void
+}
+
 /** Which rows someone folded, in this browser. */
-export const useFolded = () => {
+export const useFolded = (): Folding => {
   /** Slugs with a space in between. */
   const [folded, setFolded] = useRemembered('board folded', '')
   const slugs = folded.split(' ').filter((one) => one !== '')
-  const isFolded = (projectId: string) => slugs.includes(slugFor(projectId))
-  const fold = (projectId: string, isNow: boolean) => {
+  const isFolded = (projectId: string): boolean => slugs.includes(slugFor(projectId))
+  const fold = (projectId: string, isNow: boolean): void => {
     const others = slugs.filter((one) => one !== slugFor(projectId))
     setFolded((isNow ? [...others, slugFor(projectId)] : others).join(' '))
   }
@@ -182,11 +200,22 @@ export type Board = {
   onLong: (long: string[]) => void
 }
 
+type CardDrag = {
+  cardProps: (issue: Issue) => { onDragStart: () => void; onDragEnd: () => void }
+  /** With a project, for the cell of its row. Without one, for the whole column. */
+  zoneProps: (
+    status: Status,
+    projectId?: string,
+  ) => Record<'onDragOver' | 'onDragLeave' | 'onDrop', (event: DragEvent) => void> & {
+    'data-target': true | undefined
+  }
+}
+
 /** Where a card can go. It stays with its project, so only along its own row, or to the name of a column. */
-const useCardDrag = ({ workspace, issues, taker }: Board) => {
+const useCardDrag = ({ workspace, issues, taker }: Board): CardDrag => {
   const [dragged, setDragged] = useState<Issue | null>(null)
   const [target, setTarget] = useState<Status | null>(null)
-  const cardProps = (issue: Issue) => ({
+  const cardProps: CardDrag['cardProps'] = (issue) => ({
     onDragStart: () => {
       setDragged(issue)
     },
@@ -195,8 +224,8 @@ const useCardDrag = ({ workspace, issues, taker }: Board) => {
       setTarget(null)
     },
   })
-  const zoneProps = (status: Status, projectId?: string) => ({
-    onDragOver: (event: DragEvent) => {
+  const zoneProps: CardDrag['zoneProps'] = (status, projectId) => ({
+    onDragOver: (event) => {
       const isElsewhere =
         projectId !== undefined && dragged !== null && dragged.projectId !== projectId
       // Dropping a card in its own column would do nothing.
@@ -207,15 +236,19 @@ const useCardDrag = ({ workspace, issues, taker }: Board) => {
       event.preventDefault()
       setTarget(status)
     },
-    onDragLeave: (event: DragEvent) => {
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTarget(null)
+    onDragLeave: (event) => {
+      if (hasLeft(event)) {
+        setTarget(null)
+      }
     },
-    onDrop: (event: DragEvent) => {
+    onDrop: (event) => {
       event.preventDefault()
       setTarget(null)
       const id = event.dataTransfer.getData('text/plain')
       const issue = issues.find((one) => one.id === id)
-      if (issue) void moveIssue(workspace, issue, status, taker)
+      if (issue) {
+        void moveIssue(workspace, issue, status, taker)
+      }
     },
     'data-target':
       (target === status && (projectId === undefined || projectId === dragged?.projectId)) ||
@@ -223,7 +256,6 @@ const useCardDrag = ({ workspace, issues, taker }: Board) => {
   })
   return { cardProps, zoneProps }
 }
-type CardDrag = ReturnType<typeof useCardDrag>
 
 const Cards = ({
   board: { workspace, long, onLong },
@@ -240,7 +272,7 @@ const Cards = ({
   projectId?: string
   /** For a card that has to name its project. */
   projectOf?: (issue: Issue) => Project | undefined
-}) => {
+}): ReactElement => {
   const isLong = projectId !== undefined && long.includes(projectId)
   const [first] = issues
   const isCut =
@@ -268,9 +300,13 @@ const Cards = ({
           className="quiet"
           aria-expanded={isLong}
           onClick={({ currentTarget: button }) => {
-            if (isLong) keepInSight(button)
+            if (isLong) {
+              keepInSight(button)
+            }
             // The next issue comes where the button was.
-            else if (next) focusSoon(() => document.getElementById(cardId(next.id)))
+            else if (next) {
+              focusSoon(() => elementWithId(cardId(next.id)))
+            }
             onLong(isLong ? long.filter((one) => one !== projectId) : [...long, projectId])
           }}
         >
@@ -281,7 +317,13 @@ const Cards = ({
   )
 }
 
-const ColumnName = ({ status, issues }: { status: Status; issues: readonly Issue[] }) => (
+const ColumnName = ({
+  status,
+  issues,
+}: {
+  status: Status
+  issues: readonly Issue[]
+}): ReactElement => (
   <>
     {STATUS_LABELS[status]} <span>{inLane(issues, status).length}</span>
   </>
@@ -296,8 +338,8 @@ export const ProjectRows = ({
   board: Board
   rows: readonly Row[]
   /** Not on the board of some people, so that they miss nothing. */
-  folding: ReturnType<typeof useFolded> | null
-}) => {
+  folding: Folding | null
+}): ReactElement => {
   const { workspace, statuses, issues, noteOf } = board
   const drag = useCardDrag(board)
   return (
@@ -388,7 +430,7 @@ export const Columns = ({
   about: string
   /** The order in which to look for a column to open on, so that it is not an empty one. */
   first: readonly Status[]
-}) => {
+}): ReactElement => {
   const { workspace, statuses, issues, noteOf } = board
   const drag = useCardDrag(board)
   const lanesRef = useRef<HTMLDivElement>(null)
@@ -397,52 +439,68 @@ export const Columns = ({
   const [column, setColumn] = useState<Status>('todo')
   const settledRef = useRef<Status>('todo')
   const pauseRef = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const showLane = (selector: string) => {
+  const showLane = (selector: string): void => {
     const lane = lanesRef.current?.querySelector<HTMLElement>(selector)
     lane?.parentElement?.scrollTo({ left: lane.offsetLeft - 16 })
   }
   /** A long column scrolls the page. The next one starts at its top, not in the empty space below. */
-  const showTop = () => {
+  const showTop = (): void => {
     const [links, lanes] = [linksRef.current, lanesRef.current]
     // On a wide screen, there are no buttons, and nothing to go back to.
-    if (!lanes || !links?.offsetHeight) return
+    if (!lanes || !links || links.offsetHeight === 0) {
+      return
+    }
     const distance = lanes.getBoundingClientRect().top - links.getBoundingClientRect().bottom
-    if (distance < 0) window.scrollBy({ top: distance })
+    if (distance < 0) {
+      window.scrollBy({ top: distance })
+    }
   }
-  const onLanesScroll = () => {
+  const onLanesScroll = (): void => {
     const lanes = lanesRef.current
-    if (!lanes) return
+    if (!lanes) {
+      return
+    }
     const middle = lanes.offsetLeft + lanes.scrollLeft + lanes.clientWidth / 2
-    const distanceOf = (lane: HTMLElement) =>
+    const distanceOf = (lane: HTMLElement): number =>
       Math.abs(lane.offsetLeft + lane.offsetWidth / 2 - middle)
     const [nearest] = statuses
       .flatMap((status) => {
-        const lane = lanes.querySelector<HTMLElement>(`section[data-status='${status}']`)
-        return lane ? [{ status, distance: distanceOf(lane) }] : []
+        const lane = lanes.querySelector<HTMLElement>(
+          `section[data-status='${CSS.escape(status)}']`,
+        )
+        return lane ? { status, distance: distanceOf(lane) } : []
       })
-      .toSorted((a, b) => a.distance - b.distance)
-    if (!nearest) return
+      .toSorted((one, other) => one.distance - other.distance)
+    if (!nearest) {
+      return
+    }
     setColumn(nearest.status)
     clearTimeout(pauseRef.current)
     pauseRef.current = setTimeout(() => {
-      if (settledRef.current !== nearest.status) showTop()
+      if (settledRef.current !== nearest.status) {
+        showTop()
+      }
       settledRef.current = nearest.status
     }, SCROLL_PAUSE_MS)
   }
   useEffect(() => {
     const links = linksRef.current
     const link = links?.querySelector<HTMLElement>('[aria-current]')
-    if (link) links?.scrollTo({ left: link.offsetLeft - 16 })
+    if (link) {
+      links?.scrollTo({ left: link.offsetLeft - 16 })
+    }
   }, [column])
   const showFirst = useEffectEvent(() => {
     const status = first.find((one) => inLane(issues, one).length > 0)
-    if (status) showLane(`section[data-status='${status}']`)
+    if (status !== undefined) {
+      showLane(`section[data-status='${status}']`)
+    }
   })
   useEffect(() => {
     showFirst()
   }, [about])
 
-  const projectOf = ({ projectId }: Issue) =>
+  const projectOf = ({ projectId }: Issue): Project | undefined =>
     workspace.projects.find(({ project }) => project.id === projectId)?.project
   return (
     <>

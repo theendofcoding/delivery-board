@@ -1,26 +1,27 @@
-import { useState, useSyncExternalStore } from 'react'
-import { hasRow, inLane, RECENTLY_DONE_DAYS, issuesOnBoard } from '../core/board.ts'
+import { type ReactElement, useState, useSyncExternalStore } from 'react'
+import { hasRow, inLane, issuesOnBoard, RECENTLY_DONE_DAYS } from '../core/board.ts'
 import { isWithin } from '../core/day.ts'
-import { STATUSES, type PlannedProject, type Status, type Issue } from '../core/model.ts'
-import { projectState, isAbove } from '../core/planning.ts'
+import { type Issue, type PlannedProject, type Status, STATUSES } from '../core/model.ts'
+import { isAbove, projectState } from '../core/planning.ts'
+import { byFirstDifference } from '../core/sorting.ts'
 import { Choices } from './Choices.tsx'
-import { Columns, ProjectRows, ProjectState, useFolded, type Board, type Row } from './Lanes.tsx'
-import { Arrow, awayToday, HiddenProjects, hiddenIn, sentence } from './parts.tsx'
+import { NewIssueDialog } from './IssueDialog.tsx'
+import { type Board, Columns, ProjectRows, ProjectState, type Row, useFolded } from './Lanes.tsx'
+import { Arrow, awayToday, hiddenIn, HiddenProjects, sentence } from './parts.tsx'
 import type { Taker } from './planChanges.ts'
 import {
   boardHref,
-  projectHref,
   goTo,
   HOME_HREF,
+  issuesHref,
   NOBODY,
+  projectHref,
   replaceWith,
+  type Screen,
   slugFor,
   slugsIn,
-  issuesHref,
   useHash,
-  type Screen,
 } from './route.ts'
-import { NewIssueDialog } from './IssueDialog.tsx'
 import { useDialog } from './useDialog.ts'
 import { useRemembered } from './useRemembered.ts'
 import type { Selection } from './useSelection.ts'
@@ -33,13 +34,23 @@ const BLOCKED_FIRST: readonly Status[] = ['blocked', 'todo', 'in-progress', 'in-
 /** Too narrow for five columns next to each other. `style.css` has the same width. */
 const NARROW = '(max-width: 760px)'
 const onWidth = (onChange: () => void) => {
-  const query = window.matchMedia(NARROW)
+  const query = globalThis.matchMedia(NARROW)
   query.addEventListener('change', onChange)
   return () => {
     query.removeEventListener('change', onChange)
   }
 }
-const useIsNarrow = () => useSyncExternalStore(onWidth, () => window.matchMedia(NARROW).matches)
+const useIsNarrow = (): boolean =>
+  useSyncExternalStore(onWidth, () => globalThis.matchMedia(NARROW).matches)
+
+/** Several choices in a row are one step for Back. */
+const showBoard = (href: string, isMore: boolean): void => {
+  if (isMore) {
+    replaceWith(href)
+  } else {
+    goTo(href)
+  }
+}
 
 export const BoardView = ({
   workspace,
@@ -51,24 +62,25 @@ export const BoardView = ({
   selection: Selection
   screen: Extract<Screen, { view: 'board' | 'issues' }>
   taker: Taker | null
-}) => {
+}): ReactElement => {
   const { projects, people, periods, today, nameOf } = workspace
   const [dialog, setDialog] = useDialog<'issue'>(`${team.id} ${useHash()}`)
   const [grouping, setGrouping] = useRemembered('board groups', 'project')
   const [finished, setFinished] = useRemembered('board finished', 'shown')
-  const hidesDone = finished === 'hidden'
+  const isDoneHidden = finished === 'hidden'
   const folding = useFolded()
   const isNarrow = useIsNarrow()
   const [long, setLong] = useState<readonly string[]>([])
 
   const askedPeople = slugsIn(screen.who)
   const personIds = people.map(({ id }) => id).filter((id) => askedPeople.includes(slugFor(id)))
-  const isActive = ({ project }: PlannedProject) => projectState(project, today) === 'active'
+  const isActive = ({ project }: PlannedProject): boolean =>
+    projectState(project, today) === 'active'
   const askedProjects = screen.view === 'issues' ? [screen.slug] : slugsIn(screen.projects)
   const chosen = projects.filter(({ project }) => askedProjects.includes(slugFor(project.id)))
   /** The board of one project also has what was finished long ago. */
   const selected = chosen.length === 1 ? chosen[0] : undefined
-  const onBoard = (planned: PlannedProject) =>
+  const onBoard = (planned: PlannedProject): Issue[] =>
     planned === selected
       ? planned.issues
       : issuesOnBoard(planned, today, { personIds, isChosen: chosen.includes(planned) })
@@ -81,15 +93,16 @@ export const BoardView = ({
     )
     // What can wait for its project comes last. So does the backlog, which has no place in the plan.
     .toSorted(
-      (a, b) =>
-        Number(isActive(b)) - Number(isActive(a)) ||
-        Number(a.period === null) - Number(b.period === null) ||
-        (isAbove(a, b) ? -1 : 1),
+      byFirstDifference(
+        (one, other) => Number(isActive(other)) - Number(isActive(one)),
+        (one, other) => Number(one.period === null) - Number(other.period === null),
+        (one, other) => (isAbove(one, other) ? -1 : 1),
+      ),
     )
   const shown = chosen.length > 0 ? options.filter((one) => chosen.includes(one)) : options
   /** Where a new issue would show on this board. */
-  const canAddTo = shown.filter((one) => chosen.includes(one) || isActive(one))
-  const all = shown.flatMap(onBoard)
+  const projectsToAddTo = shown.filter((one) => chosen.includes(one) || isActive(one))
+  const all = shown.flatMap((one) => onBoard(one))
 
   // What the plan of this period says too.
   const hidden = hiddenIn(
@@ -125,26 +138,21 @@ export const BoardView = ({
     .filter(
       (row) =>
         (isForEveryone && chosen.includes(row.planned)) ||
-        hasRow(row.planned, row.issues, today, { isForEveryone, hidesDone }),
+        hasRow(row.planned, row.issues, today, { isForEveryone, isDoneHidden }),
     )
 
-  const nameFor = (id: string) => (id === NOBODY ? 'No assignee' : nameOf(id))
+  const nameFor = (id: string): string => (id === NOBODY ? 'No assignee' : nameOf(id))
   const chosenIds = chosen.map(({ project }) => project.id)
   const hrefFor = (
     whose: readonly string[],
     projectIds = chosenIds,
     forWhom: string | null = null,
-  ) =>
+  ): string =>
     projectIds.length === 1
       ? issuesHref(projectIds[0] ?? '', { who: whose, taker: forWhom })
       : boardHref(team.id, { who: whose, projectIds, taker: forWhom })
-  // Several choices in a row are one step for Back.
-  const show = (href: string, isMore: boolean) => {
-    if (isMore) replaceWith(href)
-    else goTo(href)
-  }
   const place = isForEveryone ? -1 : names.indexOf(who[0] ?? '')
-  const arrow = (direction: 'Previous' | 'Next') => {
+  const arrow = (direction: 'Previous' | 'Next'): ReactElement => {
     // Between several people, there is no next one.
     const isStep = who.length < 2
     // Someone who looks for an issue goes back to their own board.
@@ -165,35 +173,43 @@ export const BoardView = ({
   /** Why someone may have no issues in progress. */
   const away = personIds.flatMap((id) => {
     const text = awayToday(id, periods, today)
-    if (text === null) return []
+    if (text === null) {
+      return []
+    }
     return person === undefined ? `${nameOf(id)} is ${text}.` : `${sentence(text)}.`
   })
   /** For someone who has nothing to start. */
   const unassigned = person !== undefined && (
     <a href={hrefFor([NOBODY], chosenIds, person)}>See issues without an assignee</a>
   )
-  const nothing = () => {
+  const nothing = (): string => {
     const where = selected ? ' in this project' : chosen.length > 0 ? ' in these projects' : ''
-    if (who.join('') === NOBODY) return `Every issue${where} has an assignee.`
+    if (who.join('') === NOBODY) {
+      return `Every issue${where} has an assignee.`
+    }
     const what = `${selected ? 'issues' : 'open or recently finished issues'}${where}`
     return person === undefined ? `They have no ${what}.` : `${nameOf(person)} has no ${what}.`
   }
 
   const board: Board = {
     workspace,
-    statuses: hidesDone ? STATUSES.filter((one) => one !== 'done') : STATUSES,
+    statuses: isDoneHidden ? STATUSES.filter((one) => one !== 'done') : STATUSES,
     issues,
     taker,
     long,
     onLong: setLong,
     noteOf: (status) => {
-      if (status === 'done') return !selected && <small>Last {RECENTLY_DONE_DAYS} days</small>
-      if (status !== 'todo') return null
+      if (status === 'done') {
+        return !selected && <small>Last {RECENTLY_DONE_DAYS} days</small>
+      }
+      if (status !== 'todo') {
+        return null
+      }
       const count = inLane(issues, 'todo').length
       return (
         <>
           {!selected && !isGrouped && count > 1 && <small>Most important project first</small>}
-          {canAddTo.length > 0 && (
+          {projectsToAddTo.length > 0 && (
             <button
               type="button"
               className="quiet"
@@ -224,7 +240,7 @@ export const BoardView = ({
               choices={names.map((id) => ({ id, name: nameFor(id) }))}
               chosen={who}
               onChoose={(ids, isMore) => {
-                show(hrefFor(names.filter((id) => ids.includes(id))), isMore)
+                showBoard(hrefFor(names.filter((id) => ids.includes(id))), isMore)
               }}
             />
             {arrow('Next')}
@@ -235,7 +251,7 @@ export const BoardView = ({
             choices={options.map(({ project: { id, title } }) => ({ id, name: title }))}
             chosen={chosenIds}
             onChoose={(ids, isMore) => {
-              show(hrefFor(who, ids, taker?.id ?? null), isMore)
+              showBoard(hrefFor(who, ids, taker?.id ?? null), isMore)
             }}
           />
           {selected && (
@@ -260,7 +276,7 @@ export const BoardView = ({
               <input
                 type="checkbox"
                 name={HIDE_DONE}
-                checked={hidesDone}
+                checked={isDoneHidden}
                 onChange={(event) => {
                   setFinished(event.target.checked ? 'hidden' : 'shown')
                 }}
@@ -313,7 +329,7 @@ export const BoardView = ({
       )}
       {dialog === 'issue' && (
         <NewIssueDialog
-          projects={canAddTo}
+          projects={projectsToAddTo}
           assigneeId={person ?? null}
           isInSight={(id) => isForEveryone || who.includes(id ?? NOBODY)}
           onAdded={(projectId) => {

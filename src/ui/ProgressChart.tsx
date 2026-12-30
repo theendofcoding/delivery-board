@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { addDays, daysBetween, formatDay, type Day } from '../core/day.ts'
+import { type PointerEvent, type ReactElement, useEffect, useRef, useState } from 'react'
+import { addDays, type Day, daysBetween, earliest, formatDay } from '../core/day.ts'
 import type { Issue } from '../core/model.ts'
 import { changesIn, type ProgressPoint } from '../core/progress.ts'
 import type { Finish } from '../core/staffing.ts'
@@ -18,7 +18,7 @@ const niceStep = (max: number): number => {
   return ([1, 2, 5, 10].find((factor) => factor * power >= rough) ?? 10) * power
 }
 
-const Changed = ({ what, issues }: { what: string; issues: readonly Issue[] }) =>
+const Changed = ({ what, issues }: { what: string; issues: readonly Issue[] }): ReactElement[] =>
   issues.map(({ key, title }) => (
     <div key={key}>
       {what} <a href={issueHref(key)}>{title}</a>
@@ -38,15 +38,19 @@ export const ProgressChart = ({
   today: Day
   dueOn: Day | null
   finish: Finish | null
-}) => {
+}): ReactElement | null => {
   const frameRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [active, setActive] = useState<number | null>(null)
 
   useEffect(() => {
-    if (!frameRef.current) return
+    if (!frameRef.current) {
+      return
+    }
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(entry.contentRect.width)
+      if (entry) {
+        setWidth(entry.contentRect.width)
+      }
     })
     observer.observe(frameRef.current)
     return () => {
@@ -56,10 +60,12 @@ export const ProgressChart = ({
 
   const first = history[0]
   const last = history.at(-1)
-  if (!first || !last) return null
+  if (!first || !last) {
+    return null
+  }
 
   const horizon = addDays(last.on, MAX_DAYS_AHEAD)
-  const latest = range?.latest && range.latest < horizon ? range.latest : horizon
+  const latest = earliest(range?.latest ?? horizon, horizon)
   const end = [last.on, dueOn ?? last.on, range ? latest : last.on, addDays(first.on, 7)].reduce(
     (max, day) => (day > max ? day : max),
   )
@@ -70,38 +76,43 @@ export const ProgressChart = ({
   const plotWidth = Math.max(width - MARGIN.left - MARGIN.right, 0)
   const plotHeight = HEIGHT - MARGIN.top - MARGIN.bottom
   const days = daysBetween(first.on, end)
-  const x = (day: Day) => MARGIN.left + (daysBetween(first.on, day) / days) * plotWidth
-  const y = (value: number) => MARGIN.top + plotHeight - (value / top) * plotHeight
-  const line = (key: 'done' | 'total') =>
+  const xOf = (day: Day): number => MARGIN.left + (daysBetween(first.on, day) / days) * plotWidth
+  const yOf = (value: number): number => MARGIN.top + plotHeight - (value / top) * plotHeight
+  const line = (key: 'done' | 'total'): string =>
     history
       .map((point, index) =>
-        index === 0 ? `M${x(point.on)},${y(point[key])}` : `H${x(point.on)}V${y(point[key])}`,
+        index === 0
+          ? `M${xOf(point.on)},${yOf(point[key])}`
+          : `H${xOf(point.on)}V${yOf(point[key])}`,
       )
       .join('')
 
   /** Where the line from today's progress to a finish day leaves the chart. */
   const reach = (finish: Day | null): string => {
-    if (finish !== null && finish <= end) return `${x(finish)},${y(last.total)}`
+    if (finish !== null && finish <= end) {
+      return `${xOf(finish)},${yOf(last.total)}`
+    }
     const share = finish === null ? 0 : daysBetween(last.on, end) / daysBetween(last.on, finish)
-    return `${x(end)},${y(last.done + (last.total - last.done) * share)}`
+    return `${xOf(end)},${yOf(last.done + (last.total - last.done) * share)}`
   }
   const expected =
-    range &&
-    [
-      `M${x(last.on)},${y(last.done)}`,
-      reach(range.earliest),
-      ...(range.earliest <= end && (range.latest === null || range.latest > end)
-        ? [`${x(end)},${y(last.total)}`]
-        : []),
-      `${reach(range.latest)}Z`,
-    ].join('L')
+    range === null
+      ? null
+      : [
+          `M${xOf(last.on)},${yOf(last.done)}`,
+          reach(range.earliest),
+          ...(range.earliest <= end && (range.latest === null || range.latest > end)
+            ? [`${xOf(end)},${yOf(last.total)}`]
+            : []),
+          `${reach(range.latest)}Z`,
+        ].join('L')
 
   const shown = active === null ? undefined : history[Math.min(active, history.length - 1)]
-  const showToday = last.on === today
+  const isUpToToday = last.on === today
   const tickCount = Math.max(Math.min(Math.floor(plotWidth / 90), days), 1)
-  const dueNearEdge = dueOn !== null && x(dueOn) > width - 90
+  const isDueNearEdge = dueOn !== null && xOf(dueOn) > width - 90
 
-  const pointAt = (event: PointerEvent<SVGSVGElement>) => {
+  const pointAt = (event: PointerEvent<SVGSVGElement>): void => {
     const offset = event.clientX - event.currentTarget.getBoundingClientRect().left
     const day = Math.round(((offset - MARGIN.left) / plotWidth) * days)
     setActive(Math.min(Math.max(day, 0), history.length - 1))
@@ -112,8 +123,8 @@ export const ProgressChart = ({
       <ul className="legend">
         <li className="done">Finished issues</li>
         <li className="total">All known issues</li>
-        {dueOn && <li className="planned">Even pace to the end date</li>}
-        {expected && (
+        {dueOn !== null && <li className="planned">Even pace to the end date</li>}
+        {range && (
           <li className={range.earliest === range.latest ? 'expected line' : 'expected'}>
             Expected finish
           </li>
@@ -133,14 +144,18 @@ export const ProgressChart = ({
           }}
           onPointerLeave={(event) => {
             // Lifting a finger also counts as leaving, and would hide the numbers at once.
-            if (event.pointerType === 'mouse') setActive(null)
+            if (event.pointerType === 'mouse') {
+              setActive(null)
+            }
           }}
           onBlur={() => {
             setActive(null)
           }}
           onKeyDown={(event) => {
             const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
-            if (move === undefined) return
+            if (move === undefined) {
+              return
+            }
             event.preventDefault()
             const from = active ?? history.length - 1
             setActive(Math.min(Math.max(from + move, 0), history.length - 1))
@@ -153,10 +168,10 @@ export const ProgressChart = ({
                   className="grid"
                   x1={MARGIN.left}
                   x2={width - MARGIN.right}
-                  y1={y(value)}
-                  y2={y(value)}
+                  y1={yOf(value)}
+                  y2={yOf(value)}
                 />
-                <text x={MARGIN.left - 8} y={y(value) + 4} textAnchor="end">
+                <text x={MARGIN.left - 8} y={yOf(value) + 4} textAnchor="end">
                   {value}
                 </text>
               </g>
@@ -165,48 +180,55 @@ export const ProgressChart = ({
           {Array.from({ length: tickCount }, (_, index) =>
             addDays(first.on, Math.round((index * days) / tickCount)),
           )
-            .filter((day) => !showToday || Math.abs(x(day) - x(today)) > TICK_ROOM)
+            .filter((day) => !isUpToToday || Math.abs(xOf(day) - xOf(today)) > TICK_ROOM)
             .map((day) => (
-              <text key={day} x={x(day)} y={HEIGHT - 6} textAnchor="middle">
+              <text key={day} x={xOf(day)} y={HEIGHT - 6} textAnchor="middle">
                 {formatDay(day, today)}
               </text>
             ))}
-          {showToday && (
-            <text className="today" x={x(today)} y={HEIGHT - 6} textAnchor="middle">
+          {isUpToToday && (
+            <text className="today" x={xOf(today)} y={HEIGHT - 6} textAnchor="middle">
               Today
             </text>
           )}
-          {expected && (
+          {range && (
             <line
               className="known"
-              x1={x(last.on)}
-              x2={x(end)}
-              y1={y(last.total)}
-              y2={y(last.total)}
+              x1={xOf(last.on)}
+              x2={xOf(end)}
+              y1={yOf(last.total)}
+              y2={yOf(last.total)}
             />
           )}
-          {expected && <path className="expected" d={expected} />}
-          {dueOn && (
-            <path className="planned" d={`M${x(first.on)},${y(0)}L${x(dueOn)},${y(last.total)}`} />
+          {expected !== null && <path className="expected" d={expected} />}
+          {dueOn !== null && (
+            <path
+              className="planned"
+              d={`M${xOf(first.on)},${yOf(0)}L${xOf(dueOn)},${yOf(last.total)}`}
+            />
           )}
-          {dueOn && (
+          {dueOn !== null && (
             <g className="due">
-              <line x1={x(dueOn)} x2={x(dueOn)} y1={MARGIN.top} y2={MARGIN.top + plotHeight} />
-              <text x={x(dueOn)} y={MARGIN.top - 10} textAnchor={dueNearEdge ? 'end' : 'middle'}>
+              <line x1={xOf(dueOn)} x2={xOf(dueOn)} y1={MARGIN.top} y2={MARGIN.top + plotHeight} />
+              <text
+                x={xOf(dueOn)}
+                y={MARGIN.top - 10}
+                textAnchor={isDueNearEdge ? 'end' : 'middle'}
+              >
                 End date, {formatDay(dueOn, today)}
               </text>
             </g>
           )}
-          <path className="area" d={`${line('done')}V${y(0)}H${x(first.on)}Z`} />
+          <path className="area" d={`${line('done')}V${yOf(0)}H${xOf(first.on)}Z`} />
           <path className="total" d={line('total')} />
           <path className="done" d={line('done')} />
-          <circle className="total" cx={x(last.on)} cy={y(last.total)} r={4} />
-          <circle className="done" cx={x(last.on)} cy={y(last.done)} r={4} />
+          <circle className="total" cx={xOf(last.on)} cy={yOf(last.total)} r={4} />
+          <circle className="done" cx={xOf(last.on)} cy={yOf(last.done)} r={4} />
           {shown && (
             <line
               className="cursor"
-              x1={x(shown.on)}
-              x2={x(shown.on)}
+              x1={xOf(shown.on)}
+              x2={xOf(shown.on)}
               y1={MARGIN.top}
               y2={MARGIN.top + plotHeight}
             />
@@ -217,9 +239,9 @@ export const ProgressChart = ({
             <div
               className="tip"
               style={
-                x(shown.on) > width / 2
-                  ? { right: width - x(shown.on) + 10 }
-                  : { left: x(shown.on) + 10 }
+                xOf(shown.on) > width / 2
+                  ? { right: width - xOf(shown.on) + 10 }
+                  : { left: xOf(shown.on) + 10 }
               }
             >
               <small>{formatDay(shown.on, today)}</small>

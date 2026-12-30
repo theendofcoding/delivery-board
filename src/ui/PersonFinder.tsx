@@ -1,5 +1,6 @@
 /** Finds people in the tracker, and adds them to a team. */
-import { shortName, type Person, type Team } from '../core/model.ts'
+import type { ReactElement } from 'react'
+import { type Person, shortName, type Team } from '../core/model.ts'
 import { Finder } from './Finder.tsx'
 import { listOf, peopleCount } from './parts.tsx'
 import type { Workspace } from './useWorkspace.ts'
@@ -9,23 +10,33 @@ const suggestedFor = (team: Team, { projects, people }: Workspace): Person[] => 
   const counts = new Map<string, number>()
   for (const { project, issues } of projects) {
     const ids = new Set([project.ownerId, ...issues.map(({ assigneeId }) => assigneeId)])
-    for (const id of ids) if (id !== null) counts.set(id, (counts.get(id) ?? 0) + 1)
+    for (const id of ids) {
+      if (id !== null) {
+        counts.set(id, (counts.get(id) ?? 0) + 1)
+      }
+    }
   }
-  const countOf = ({ id }: Person) => counts.get(id) ?? 0
+  const countOf = ({ id }: Person): number => counts.get(id) ?? 0
   return people
     .filter((one) => countOf(one) > 0 && team.members.every(({ personId }) => personId !== one.id))
-    .toSorted((a, b) => countOf(b) - countOf(a))
+    .toSorted((one, other) => countOf(other) - countOf(one))
 }
 
-export const PersonFinder = ({ team, workspace }: { team: Team; workspace: Workspace }) => {
+export const PersonFinder = ({
+  team,
+  workspace,
+}: {
+  team: Team
+  workspace: Workspace
+}): ReactElement => {
   const { tracker, planStore, run, teams, sources, sourceStore } = workspace
-  const isOn = (one: Team, person: Person) =>
+  const isOn = (one: Team, person: Person): boolean =>
     one.members.some(({ personId }) => personId === person.id)
   const [only] = sources.length === 1 ? sources : []
   const names = sources.map(({ name }) => name)
   /** Where someone who is missing gets access. */
   const help = sources.flatMap(({ name, addPeopleUrl: href }) =>
-    href === null ? [] : [{ text: `Give access to ${shortName(name, names)}`, href }],
+    href === null ? [] : { text: `Give access to ${shortName(name, names)}`, href },
   )
   return (
     <Finder
@@ -35,7 +46,7 @@ export const PersonFinder = ({ team, workspace }: { team: Team; workspace: Works
       things="People"
       suggested={suggestedFor(team, workspace)}
       suggestedTitle="Already have work in your tracker"
-      find={(text) => tracker.findPeople(text)}
+      find={async (text) => tracker.findPeople(text)}
       show={(person) => {
         const isAdded = isOn(team, person)
         const others = teams.filter((one) => one.id !== team.id && isOn(one, person))
@@ -55,9 +66,11 @@ export const PersonFinder = ({ team, workspace }: { team: Team; workspace: Works
       help={help}
       failedText="The search did not work."
       onAdd={(person) => {
-        void run(() => planStore.addMember(team.id, person), {
-          text: `Added ${person.name} to ${team.name}.`,
-          undo: () => run(() => planStore.removeMember(team.id, person.id)),
+        void run(async () => planStore.addMember(team.id, person), {
+          notice: {
+            text: `Added ${person.name} to ${team.name}.`,
+            undo: async () => run(async () => planStore.removeMember(team.id, person.id)),
+          },
         })
       }}
     />

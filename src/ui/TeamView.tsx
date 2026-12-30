@@ -1,22 +1,23 @@
+import type { ReactElement } from 'react'
 import type { Member, Period, Team } from '../core/model.ts'
 import { projectState } from '../core/planning.ts'
 import { projectLimit } from '../core/team.ts'
 import type { TeamFields } from '../ports.ts'
 import {
-  hiddenIn,
-  goToNeighbor,
-  once,
   BackToSuggestion,
+  goToNeighbor,
+  hiddenIn,
   listOf,
   NOT_BLANK,
+  once,
   peopleCount,
   plural,
   SavedInput,
   Setting,
   spanText,
 } from './parts.tsx'
-import { changeRotation } from './planChanges.ts'
 import { PersonFinder } from './PersonFinder.tsx'
+import { changeRotation } from './planChanges.ts'
 import { planHref, useIsFromSuggestion } from './route.ts'
 import { MemberDialog } from './TeamDialogs.tsx'
 import { useDialog } from './useDialog.ts'
@@ -33,7 +34,7 @@ const PersonItem = ({
   team: Team
   workspace: Workspace
   onEdit: () => void
-}) => {
+}): ReactElement => {
   const { projects, nameOf, periods, planStore, run, today } = workspace
   const { personId, takesTurns, timeOff } = member
   const name = nameOf(personId)
@@ -43,7 +44,7 @@ const PersonItem = ({
     team.supportPeople > 0 && (takesTurns ? 'takes support turns' : 'takes no support turns'),
     coming.length > 0 && `off ${listOf(coming)}`,
   ].filter((one) => one !== false)
-  const remove = (button: HTMLElement) => {
+  const remove = (button: HTMLElement): void => {
     const goOn = goToNeighbor(button, 'who')
     const open = projects.filter(
       ({ project, plan, period }) =>
@@ -66,12 +67,18 @@ const PersonItem = ({
       ...(turns === 0 ? [] : [plural(turns, 'support turn')]),
     ]
     const left = names.length === 0 ? '' : ` Their name is still on ${listOf(names)}.`
-    void run(() => planStore.removeMember(team.id, personId), {
-      text: `Removed ${name} from ${team.name}.${left}`,
-      undo: () =>
-        run(() => planStore.saveMember(team.id, personId, member, team.members.indexOf(member))),
-    }).then((saved) => {
-      if (saved) goOn()
+    void run(async () => planStore.removeMember(team.id, personId), {
+      notice: {
+        text: `Removed ${name} from ${team.name}.${left}`,
+        undo: async () =>
+          run(async () =>
+            planStore.saveMember(team.id, personId, member, team.members.indexOf(member)),
+          ),
+      },
+    }).then((outcome) => {
+      if (outcome === 'saved') {
+        goOn()
+      }
     })
   }
   return (
@@ -108,14 +115,14 @@ const Settings = ({
   team: Team
   period: Period
   workspace: Workspace
-}) => {
+}): ReactElement => {
   const { nameOf, planStore, run } = workspace
   const isFromSuggestion = useIsFromSuggestion()
-  const save = (fields: Partial<TeamFields>) =>
-    void run(() => planStore.updateTeam(team.id, fields))
-  const own = team.members.filter(({ projectsAtOnce }) => projectsAtOnce !== null)
-  const ownText = listOf(
-    own.map(({ personId, projectsAtOnce }) => `${nameOf(personId)} has ${projectsAtOnce}`),
+  const save = (fields: Partial<TeamFields>): void => {
+    void run(async () => planStore.updateTeam(team.id, fields))
+  }
+  const exceptions = team.members.flatMap(({ personId, projectsAtOnce }) =>
+    projectsAtOnce === null ? [] : `${nameOf(personId)} has ${projectsAtOnce}`,
   )
   return (
     <>
@@ -134,9 +141,9 @@ const Settings = ({
           <Setting
             label="Projects at once, per person"
             hint={`The default for everyone on the team, counting their projects on other teams too. A suggested schedule never gives anyone more, and the plan warns when someone has more. ${
-              own.length === 0
+              exceptions.length === 0
                 ? 'To give one person another number, edit them in the list above.'
-                : `${own.length === 1 ? 'One exception' : 'Exceptions'}: ${ownText}.`
+                : `${exceptions.length === 1 ? 'One exception' : 'Exceptions'}: ${listOf(exceptions)}.`
             }`}
             type="number"
             min="1"
@@ -213,7 +220,7 @@ export const TeamView = ({
 }: {
   workspace: Workspace
   selection: Selection
-}) => {
+}): ReactElement => {
   const [openId, setOpenId] = useDialog<string>(team.id)
   const open = team.members.find((one) => one.personId === openId)
   return (

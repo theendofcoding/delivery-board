@@ -1,13 +1,20 @@
 /** Finds things in the tracker by a text, and adds them one after the other. */
-import { useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
+import {
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactElement,
+  useId,
+  useRef,
+  useState,
+} from 'react'
+import { isNormalizedError, noThrow } from '../noThrow.ts'
 import { tabFor } from './parts.tsx'
+import { elementWithId } from './route.ts'
 
 /** A longer list is quicker to narrow down than to read. */
 const MAX_SHOWN = 8
 /** Someone who types does not need an answer to every letter. */
 const PAUSE_MS = 200
-
-type Answer<T> = { text: string; found: T[] | 'failed' }
 
 /** How one of them looks in the list. */
 export type Option = {
@@ -49,10 +56,11 @@ export const Finder = <T extends { id: string }>({
   help?: readonly { text: string; href: string }[]
   failedText: string
   onAdd: (one: T) => void
-}) => {
+}): ReactElement => {
+  type Answer = { text: string; found: T[] | 'failed' }
   const id = useId()
   const [text, setText] = useState('')
-  const [answer, setAnswer] = useState<Answer<T> | null>(null)
+  const [answer, setAnswer] = useState<Answer | null>(null)
   const [isOpen, setIsOpen] = useState(false)
   /** Nothing, until someone types or uses the arrow keys: Enter must not add a stranger. */
   const [active, setActive] = useState(-1)
@@ -65,32 +73,39 @@ export const Finder = <T extends { id: string }>({
   const isAnswered = asked === '' ? suggested !== null : answer?.text === asked
   const found = (asked === '' ? suggested : answer?.found) ?? []
   const all = found === 'failed' || !isAnswered ? [] : found
-  const isAdded = (one: T) => show(one).isAdded === true
+  const isAdded = (one: T): boolean => show(one).isAdded === true
   // Enter adds the first one, so that has to be one that can still be added.
-  const shown = all.toSorted((a, b) => Number(isAdded(a)) - Number(isAdded(b))).slice(0, MAX_SHOWN)
+  const shown = all
+    .toSorted((one, other) => Number(isAdded(one)) - Number(isAdded(other)))
+    .slice(0, MAX_SHOWN)
 
-  const search = (typed: string) => {
+  const ask = async (question: string): Promise<void> => {
+    const latest = await noThrow(async () => find(question))
+    if (isNormalizedError(latest)) {
+      console.error(latest.cause)
+    }
+    // A slow answer to an earlier question would replace the one that counts.
+    if (askedRef.current === question) {
+      setAnswer({ text: question, found: isNormalizedError(latest) ? 'failed' : latest })
+    }
+  }
+  const search = (typed: string): void => {
     setText(typed)
     setIsOpen(true)
     clearTimeout(pauseRef.current)
     const next = typed.trim()
     setActive(next === '' ? -1 : 0)
     askedRef.current = next
-    if (next === '') return
-    pauseRef.current = setTimeout(() => {
-      const keep = (latest: Answer<T>['found']) => {
-        // A slow answer to an earlier question would replace the one that counts.
-        if (askedRef.current === next) setAnswer({ text: next, found: latest })
-      }
-      find(next).then(keep, (reason: unknown) => {
-        console.error(reason)
-        keep('failed')
-      })
-    }, PAUSE_MS)
+    if (next === '') {
+      return
+    }
+    pauseRef.current = setTimeout(() => void ask(next), PAUSE_MS)
   }
 
-  const add = (one: T | undefined) => {
-    if (!one || isAdded(one)) return
+  const add = (one: T | undefined): void => {
+    if (!one || isAdded(one)) {
+      return
+    }
     search('')
     inputRef.current?.focus()
     // It would cover what was just added.
@@ -99,17 +114,21 @@ export const Finder = <T extends { id: string }>({
   }
 
   /** The keyboard can go on to the link in the list. */
-  const onLeave = ({ relatedTarget }: FocusEvent) => {
-    if (!ref.current?.contains(relatedTarget)) setIsOpen(false)
+  const onLeave = ({ relatedTarget }: FocusEvent): void => {
+    if (ref.current?.contains(relatedTarget) !== true) {
+      setIsOpen(false)
+    }
   }
-  const onEscape = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return
+  const onEscape = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape') {
+      return
+    }
     // A search field would empty itself too.
     event.preventDefault()
     inputRef.current?.focus()
     setIsOpen(false)
   }
-  const onKeyDown = (event: KeyboardEvent) => {
+  const onKeyDown = (event: KeyboardEvent): void => {
     onEscape(event)
     // In some languages, Enter first confirms the word itself.
     if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -117,32 +136,45 @@ export const Finder = <T extends { id: string }>({
       if (found === 'failed' && asked !== '') {
         setAnswer(null)
         search(text)
-      } else if (isOpen) add(shown[active])
+      } else if (isOpen) {
+        add(shown[active])
+      }
       return
     }
     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
-    if (step === undefined) return
+    if (step === undefined) {
+      return
+    }
     event.preventDefault()
-    if (!isOpen) setIsOpen(true)
-    else if (shown.length > 0) {
+    if (!isOpen) {
+      setIsOpen(true)
+    } else if (shown.length > 0) {
       const next = active === -1 && step === -1 ? shown.length - 1 : active + step
       const place = (next + shown.length) % shown.length
       setActive(place)
-      document.getElementById(`${id}-${place}`)?.scrollIntoView({ block: 'nearest' })
+      elementWithId(`${id}-${place}`)?.scrollIntoView({ block: 'nearest' })
     }
   }
 
   const status = (() => {
-    if (!isAnswered) return 'Searching…'
-    if (found === 'failed')
+    if (!isAnswered) {
+      return 'Searching…'
+    }
+    if (found === 'failed') {
       return `${failedText}${asked === '' ? '' : ' Press Enter to try again.'}`
-    if (asked === '') return shown.length === 0 ? '' : suggestedTitle
-    if (shown.length === 0) return nobodyText(asked)
+    }
+    if (asked === '') {
+      return shown.length === 0 ? '' : suggestedTitle
+    }
+    if (shown.length === 0) {
+      return nobodyText(asked)
+    }
     return all.length > MAX_SHOWN
       ? `${countText(all.length)} match. Keep typing to see fewer.`
       : `${countText(all.length)} found`
   })()
   const isListed = isOpen && (shown.length > 0 || status !== '')
+  const hasActive = isListed && active >= 0 && active < shown.length
   const isNobody = isAnswered && found !== 'failed' && asked !== '' && shown.length === 0
 
   return (
@@ -164,7 +196,7 @@ export const Finder = <T extends { id: string }>({
           aria-expanded={isListed}
           aria-controls={`${id}-list`}
           aria-autocomplete="list"
-          aria-activedescendant={isListed && shown[active] ? `${id}-${active}` : undefined}
+          aria-activedescendant={hasActive ? `${id}-${active}` : undefined}
           onChange={(event) => {
             search(event.target.value)
           }}
@@ -182,7 +214,7 @@ export const Finder = <T extends { id: string }>({
           <div id={`${id}-list`} role="listbox" aria-label={things}>
             {isAnswered &&
               shown.map((one, index) => {
-                const option = show(one)
+                const { detail = null, note = null, ...option } = show(one)
                 return (
                   <button
                     key={one.id}
@@ -191,7 +223,7 @@ export const Finder = <T extends { id: string }>({
                     id={`${id}-${index}`}
                     role="option"
                     aria-selected={index === active}
-                    aria-disabled={option.isAdded === true}
+                    aria-disabled={isAdded(one)}
                     onPointerDown={(event) => {
                       // Keeps the focus in the field, for the next one.
                       event.preventDefault()
@@ -204,14 +236,14 @@ export const Finder = <T extends { id: string }>({
                     }}
                   >
                     <b>{option.name}</b>
-                    {option.detail != null && <small>{option.detail}</small>}
-                    {option.note != null && <small className="note">{option.note}</small>}
+                    {detail !== null && <small>{detail}</small>}
+                    {note !== null && <small className="note">{note}</small>}
                   </button>
                 )
               })}
           </div>
           {isNobody &&
-            help?.map(({ text: name, href }) => (
+            help?.map(({ text: title, href }) => (
               <a
                 key={href}
                 className="help"
@@ -224,7 +256,7 @@ export const Finder = <T extends { id: string }>({
                   event.preventDefault()
                 }}
               >
-                {name}
+                {title}
               </a>
             ))}
         </div>

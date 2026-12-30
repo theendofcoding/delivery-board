@@ -1,16 +1,16 @@
 /** The plan, grouped by priority: one row for each project. */
-import { useState } from 'react'
+import { type ReactElement, useState } from 'react'
 import { busyDays } from '../core/calendar.ts'
-import { addDays, daysBetween, daysOf, formatDay, isWorkday, type Day } from '../core/day.ts'
+import { addDays, type Day, daysBetween, daysOf, formatDay, isWorkday } from '../core/day.ts'
 import type { Period, PlannedProject } from '../core/model.ts'
 import { cameFrom, earlierEnd, projectState } from '../core/planning.ts'
 import { areAllDone, FORECAST_NEEDS, progressOn } from '../core/progress.ts'
 import { pausesOf } from '../core/schedule.ts'
-import { healthOf, signalsFor, type Health } from '../core/signals.ts'
+import { type Health, healthOf, signalsFor } from '../core/signals.ts'
 import { expectedFinish, finishAsPlanned } from '../core/staffing.ts'
-import { DraftBar, ProjectBar, placeOf } from './ProjectBar.tsx'
 import {
   finishText,
+  hasLeft,
   MoveSelect,
   peopleText,
   plural,
@@ -20,6 +20,7 @@ import {
   spanText,
 } from './parts.tsx'
 import { changePriority, moveToPeriod } from './planChanges.ts'
+import { DraftBar, placeOf, ProjectBar } from './ProjectBar.tsx'
 import { projectHref } from './route.ts'
 import { TodayLine } from './timeline.tsx'
 import type { BarDrag } from './useBarDrag.ts'
@@ -33,7 +34,7 @@ const BAR_TOP = '18px'
 export const DRAGGED_PROJECT = 'application/x-plankeeper-project'
 
 /** " (was Jan 6)", when an end date is not the one that people counted on. */
-const wasText = (planned: Pick<PlannedProject, 'project' | 'plan'>, today: Day): string => {
+const earlierEndText = (planned: Pick<PlannedProject, 'project' | 'plan'>, today: Day): string => {
   const before = earlierEnd(planned)
   return before === null ? '' : ` (was ${formatDay(before, today)})`
 }
@@ -43,20 +44,23 @@ export const staffText = (
   { project: { ownerId }, plan: { personIds } }: PlannedProject,
   nameOf: Workspace['nameOf'],
 ): string =>
-  `${peopleText(personIds, nameOf)}${personIds.length === 0 && ownerId !== null ? `, owned by ${nameOf(ownerId)}` : ''}`
+  `${peopleText(personIds, nameOf)}${ownerId !== null && personIds.length === 0 ? `, owned by ${nameOf(ownerId)}` : ''}`
 
 /** From when to when, and whether the end is firm. */
 export const datesText = ({ project, plan }: PlannedProject, today: string): string => {
   const { startOn } = project
   const endOn = project.finishedOn ?? project.dueOn
-  if (startOn === null && endOn === null) return 'Not planned yet'
+  if (startOn === null && endOn === null) {
+    return 'Not planned yet'
+  }
   const isFirm = plan.firmOn !== null && endOn !== null
   const after =
     project.finishedOn === null
-      ? `${isFirm ? ', firm' : ''}${wasText({ project, plan }, today)}`
+      ? `${isFirm ? ', firm' : ''}${earlierEndText({ project, plan }, today)}`
       : ''
-  if (startOn === null)
+  if (startOn === null) {
     return `No start date, ${project.finishedOn === null ? 'ends' : 'finished'} ${formatDay(endOn ?? '', today)}${after}`
+  }
   return endOn === null
     ? `From ${formatDay(startOn, today)}, no end date${after}`
     : `${formatDay(startOn, today)} to ${formatDay(endOn, today)}${after}`
@@ -65,10 +69,14 @@ export const datesText = ({ project, plan }: PlannedProject, today: string): str
 /** Whether it was delivered when the plan said, or `null` while it is open or had no end date. */
 export const deliveredText = ({ project, plan }: PlannedProject, today: Day): string | null => {
   const { finishedOn, dueOn } = project
-  if (finishedOn === null || dueOn === null) return null
+  if (finishedOn === null || dueOn === null) {
+    return null
+  }
   const days = daysBetween(dueOn, finishedOn)
-  const end = `${plan.firmOn === null ? 'its end date' : 'its firm end date'} of ${formatDay(dueOn, today)}${wasText({ project, plan }, today)}`
-  if (days === 0) return `Delivered on ${end}`
+  const end = `${plan.firmOn === null ? 'its end date' : 'its firm end date'} of ${formatDay(dueOn, today)}${earlierEndText({ project, plan }, today)}`
+  if (days === 0) {
+    return `Delivered on ${end}`
+  }
   return `Delivered ${plural(Math.abs(days), 'day')} ${days > 0 ? 'after' : 'before'} ${end}`
 }
 
@@ -76,7 +84,9 @@ export const deliveredText = ({ project, plan }: PlannedProject, today: Day): st
 const earlyText = (planned: PlannedProject, workspace: Workspace): string => {
   const { today } = workspace
   const finish = finishAsPlanned(planned, workspace)
-  if (finish !== null) return `Expected around ${formatDay(finish, today)}, at its planned pace`
+  if (finish !== null) {
+    return `Expected around ${formatDay(finish, today)}, at its planned pace`
+  }
   const { done, total } = progressOn(planned.issues, today)
   // With so few issues, there is never a pace, only what is left.
   return total > 0 && total <= FORECAST_NEEDS.finishedIssues
@@ -100,8 +110,12 @@ export const ALL_DONE = 'All issues are done. Do customers have it?'
 /** What to say below the progress of a project, next to its signals. */
 export const remarkOn = (planned: PlannedProject, workspace: Workspace): string | undefined => {
   const { project, issues } = planned
-  if (project.finishedOn !== null) return deliveredText(planned, workspace.today) ?? undefined
-  if (areAllDone(issues)) return ALL_DONE
+  if (project.finishedOn !== null) {
+    return deliveredText(planned, workspace.today) ?? undefined
+  }
+  if (areAllDone(issues)) {
+    return ALL_DONE
+  }
   const { today } = workspace
   const signals = signalsFor(planned, workspace)
   const quiet = signals.length === 0 ? quietText(planned, workspace) : undefined
@@ -110,14 +124,18 @@ export const remarkOn = (planned: PlannedProject, workspace: Workspace): string 
       (one.kind === 'likely-late' && one.earliest !== null) ||
       (one.kind === 'date-at-risk' && one.latest !== null),
   )
-  if (isSaid || project.startOn === null || projectState(project, today) !== 'active') return quiet
+  if (isSaid || project.startOn === null || projectState(project, today) !== 'active') {
+    return quiet
+  }
   const forecast = expectedFinish(project.startOn, planned, workspace)
   if (forecast.kind === 'too-early') {
     // An estimate says more than that there is no end date.
     const isEstimated = project.dueOn === null && finishAsPlanned(planned, workspace) !== null
     return isEstimated ? earlyText(planned, workspace) : (quiet ?? earlyText(planned, workspace))
   }
-  if (forecast.kind === 'no-pace') return quiet
+  if (forecast.kind === 'no-pace') {
+    return quiet
+  }
   const expected = `expected ${finishText(forecast, today)}`
   // Without an end date, there is no track to be on.
   return quiet === undefined || project.dueOn === null
@@ -125,13 +143,17 @@ export const remarkOn = (planned: PlannedProject, workspace: Workspace): string 
     : `${quiet}, ${expected}`
 }
 
+const isWorkBetween = (from: Day, to: Day): boolean =>
+  daysOf({ from, to }).some((day) => isWorkday(day))
+
 /** "Paused until Jan 1, for support", or when it will be. */
 export const pausedText = (planned: PlannedProject, workspace: Workspace): string | undefined => {
   const { today } = workspace
   const [next] =
     projectState(planned.project, today) === 'active' ? pausesOf(planned, workspace) : []
-  if (!next) return undefined
-  const isWorkBetween = (from: Day, to: Day) => daysOf({ from, to }).some(isWorkday)
+  if (!next) {
+    return undefined
+  }
   // A project that is over during the turn says nothing about the end of the pause.
   const isToTheEnd = !isWorkBetween(
     addDays(next.to, 1),
@@ -143,7 +165,12 @@ export const pausedText = (planned: PlannedProject, workspace: Workspace): strin
   return `Pauses ${isToTheEnd ? `from ${formatDay(next.from, today)}` : spanText(next, today)}, for support`
 }
 
-const ProjectRow = ({ planned, period, workspace, drag }: Shared & { planned: PlannedProject }) => {
+const ProjectRow = ({
+  planned,
+  period,
+  workspace,
+  drag,
+}: Shared & { planned: PlannedProject }): ReactElement => {
   const { project, issues } = planned
   const { today, nameOf } = workspace
   const place = placeOf(planned, period, workspace)
@@ -192,25 +219,29 @@ const ProjectRow = ({ planned, period, workspace, drag }: Shared & { planned: Pl
 const PriorityList = ({
   projects,
   ...shared
-}: Shared & { projects: readonly PlannedProject[] }) => {
+}: Shared & { projects: readonly PlannedProject[] }): ReactElement => {
   const [dragged, setDragged] = useState<string | null>(null)
   const [target, setTarget] = useState<string | null>(null)
   const keys = projects.map(({ project }) => project.id)
 
-  const move = (key: string, place: number) => {
+  const move = (key: string, place: number): void => {
     const moved = projects.find(({ project }) => project.id === key)
-    if (!moved || place < 0 || place >= projects.length || keys[place] === key) return
+    if (!moved || place < 0 || place >= projects.length || keys[place] === key) {
+      return
+    }
     void changePriority(shared.workspace, projects, moved, place)
   }
-  const stop = () => {
+  const stop = (): void => {
     setDragged(null)
     setTarget(null)
   }
 
   return (
     <ol
-      onDragLeave={({ currentTarget, relatedTarget }) => {
-        if (!currentTarget.contains(relatedTarget as Node | null)) setTarget(null)
+      onDragLeave={(event) => {
+        if (hasLeft(event)) {
+          setTarget(null)
+        }
       }}
     >
       {projects.map((planned, index) => {
@@ -223,13 +254,17 @@ const PriorityList = ({
             className="time-row"
             data-drop={target === key && dragged !== key ? side : undefined}
             onDragOver={(event) => {
-              if (dragged === null) return
+              if (dragged === null) {
+                return
+              }
               event.preventDefault()
               setTarget(key)
             }}
             onDrop={(event) => {
               event.preventDefault()
-              if (dragged !== null) move(dragged, index)
+              if (dragged !== null) {
+                move(dragged, index)
+              }
               stop()
             }}
           >
@@ -248,7 +283,9 @@ const PriorityList = ({
               onDragEnd={stop}
               onKeyDown={(event) => {
                 const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
-                if (step === undefined) return
+                if (step === undefined) {
+                  return
+                }
                 event.preventDefault()
                 move(key, index + step)
               }}
@@ -266,7 +303,7 @@ const PriorityList = ({
 export const ByPriority = ({
   projects,
   ...shared
-}: Shared & { projects: readonly PlannedProject[] }) => {
+}: Shared & { projects: readonly PlannedProject[] }): ReactElement => {
   const open = projects.filter(({ project }) => project.finishedOn === null)
   const delivered = projects.filter(({ project }) => project.finishedOn !== null)
   return (

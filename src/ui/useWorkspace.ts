@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Day } from '../core/day.ts'
 import {
-  planProjects,
-  type Project,
-  type ProjectPlan,
+  type Issue,
   type Period,
   type Person,
   type PlannedProject,
+  planProjects,
+  type Project,
+  type ProjectPlan,
   type Source,
   type StoredPeriod,
   type Team,
-  type Issue,
 } from '../core/model.ts'
 import { allPeriods } from '../core/periods.ts'
+import { isNormalizedError, noThrow } from '../noThrow.ts'
+import { type PlanStore, Refusal, type Services, type SourceStore, type Tracker } from '../ports.ts'
 import { hasDrafts } from './drafts.ts'
-import { Refusal, type PlanStore, type Services, type SourceStore, type Tracker } from '../ports.ts'
 
 /** Of something that is being canceled or deleted, and that no screen shows anymore. */
 type Leaving = { isGone?: boolean }
@@ -46,8 +47,24 @@ export type Notice = {
   link?: { text: string; href: string; field?: string }
 }
 
+/** How a change ended. A person already read about one that was not saved. */
+export type Outcome = 'saved' | 'not-saved'
+
+/** For a message that comes without a change. It still waits for its turn. */
+export const noChange = async (): Promise<undefined> => undefined
+
 /** Of an issue, or of the project with this id. */
-export type Expected = Pick<Issue, 'id'> & Partial<Issue & Project> & Leaving
+type Expected = Pick<Issue, 'id'> & Partial<Issue & Project> & Leaving
+
+type RunOptions<Result> = {
+  /** It can be made from what the change returns, such as a new issue. */
+  notice?: Notice | ((result: Result) => Notice) | undefined
+  /**
+   * Shows an issue or a project as it will be, and the notice with it, for what should not wait for
+   * a slow tracker.
+   */
+  expected?: Expected
+}
 
 /** Everything the screens show, and the way to change it. */
 export type Workspace = Omit<Data, 'projects' | 'issues' | 'periods' | 'people' | 'added'> & {
@@ -62,16 +79,8 @@ export type Workspace = Omit<Data, 'projects' | 'issues' | 'periods' | 'people' 
   tracker: Tracker
   sourceStore: SourceStore
   planStore: PlanStore
-  /**
-   * Saves a change, then reloads. Changes run one at a time. Resolves to whether it was saved. A
-   * notice can be made from what the change returns, such as a new issue. `expected` shows an issue
-   * or a project as it will be, and the notice with it, for what should not wait for a slow tracker.
-   */
-  run: <Result>(
-    change: () => Promise<Result>,
-    notice?: Notice | ((result: Result) => Notice),
-    expected?: Expected,
-  ) => Promise<boolean>
+  /** Saves a change, then reloads. Changes run one at a time. */
+  run: <Result>(change: () => Promise<Result>, options?: RunOptions<Result>) => Promise<Outcome>
 }
 
 /**
@@ -79,24 +88,28 @@ export type Workspace = Omit<Data, 'projects' | 'issues' | 'periods' | 'people' 
  * stored too: the next ones follow from the last one, so they would be gone.
  */
 const storingPeriods = (store: PlanStore, unused: readonly StoredPeriod[]): PlanStore => {
-  const keep = async (periodId: string | null | undefined) => {
+  const keep = async (periodId: string | null | undefined): Promise<void> => {
     const period = unused.find(({ id }) => id === periodId)
-    if (!period) return
+    if (!period) {
+      return
+    }
     const upTo = unused.filter(
       ({ teamId, startOn }) => teamId === period.teamId && startOn <= period.startOn,
     )
-    for (const one of upTo) await store.createPeriod(one)
+    for (const one of upTo) {
+      await store.createPeriod(one)
+    }
   }
   // One by one, because an adapter can be a class, and copying one leaves its methods behind.
   return {
-    load: () => store.load(),
-    createTeam: (...args) => store.createTeam(...args),
-    updateTeam: (...args) => store.updateTeam(...args),
-    addMember: (...args) => store.addMember(...args),
-    saveMember: (...args) => store.saveMember(...args),
-    removeMember: (...args) => store.removeMember(...args),
-    createPeriod: (...args) => store.createPeriod(...args),
-    setWorksOn: (...args) => store.setWorksOn(...args),
+    load: async () => store.load(),
+    createTeam: async (...args) => store.createTeam(...args),
+    updateTeam: async (...args) => store.updateTeam(...args),
+    addMember: async (...args) => store.addMember(...args),
+    saveMember: async (...args) => store.saveMember(...args),
+    removeMember: async (...args) => store.removeMember(...args),
+    createPeriod: async (...args) => store.createPeriod(...args),
+    setWorksOn: async (...args) => store.setWorksOn(...args),
     updatePeriod: async (id, fields) => {
       await keep(id)
       await store.updatePeriod(id, fields)
@@ -112,14 +125,21 @@ const storingPeriods = (store: PlanStore, unused: readonly StoredPeriod[]): Plan
   }
 }
 
+type TrackerWatch = {
+  watched: Tracker
+  watchedSources: SourceStore
+  isChanged: () => boolean
+  startOver: () => void
+}
+
 /**
  * Knows whether a change went to the tracker since it was read. So a slow one is only read again
  * when it has to be.
  */
-const watchTracker = (tracker: Tracker, sources: SourceStore) => {
+const watchTracker = (tracker: Tracker, sources: SourceStore): TrackerWatch => {
   let isChanged = false
   const change = <Args extends unknown[], Result>(save: (...args: Args) => Promise<Result>) => {
-    return (...args: Args): Promise<Result> => {
+    return async (...args: Args): Promise<Result> => {
       isChanged = true
       return save(...args)
     }
@@ -129,21 +149,21 @@ const watchTracker = (tracker: Tracker, sources: SourceStore) => {
     name: tracker.name,
     logo: tracker.logo,
     findPeopleBy: tracker.findPeopleBy,
-    load: () => tracker.load(),
+    load: async () => tracker.load(),
     profileOf: (handle) => tracker.profileOf(handle),
-    findPeople: (text) => tracker.findPeople(text),
-    loadDetails: (...args) => tracker.loadDetails(...args),
-    createProject: change((...args) => tracker.createProject(...args)),
-    updateProject: change((...args) => tracker.updateProject(...args)),
-    setWaitsFor: change((...args) => tracker.setWaitsFor(...args)),
-    createIssue: change((...args) => tracker.createIssue(...args)),
-    updateIssue: change((...args) => tracker.updateIssue(...args)),
-    moveIssue: change((...args) => tracker.moveIssue(...args)),
-    cancel: change((...args) => tracker.cancel(...args)),
-    restore: change((...args) => tracker.restore(...args)),
-    remove: change((...args) => tracker.remove(...args)),
-    addComment: change((...args) => tracker.addComment(...args)),
-    updateComment: change((...args) => tracker.updateComment(...args)),
+    findPeople: async (text) => tracker.findPeople(text),
+    loadDetails: async (...args) => tracker.loadDetails(...args),
+    createProject: change(async (...args) => tracker.createProject(...args)),
+    updateProject: change(async (...args) => tracker.updateProject(...args)),
+    setWaitsFor: change(async (...args) => tracker.setWaitsFor(...args)),
+    createIssue: change(async (...args) => tracker.createIssue(...args)),
+    updateIssue: change(async (...args) => tracker.updateIssue(...args)),
+    moveIssue: change(async (...args) => tracker.moveIssue(...args)),
+    cancel: change(async (...args) => tracker.cancel(...args)),
+    restore: change(async (...args) => tracker.restore(...args)),
+    remove: change(async (...args) => tracker.remove(...args)),
+    addComment: change(async (...args) => tracker.addComment(...args)),
+    updateComment: change(async (...args) => tracker.updateComment(...args)),
   }
   const { one, many, howItWorks, findBy, whenItFails } = sources
   const watchedSources: SourceStore = {
@@ -153,10 +173,10 @@ const watchTracker = (tracker: Tracker, sources: SourceStore) => {
     findBy,
     whenItFails,
     sourceIdOf: (id) => sources.sourceIdOf(id),
-    find: (text) => sources.find(text),
-    add: change((...args) => sources.add(...args)),
-    remove: change((...args) => sources.remove(...args)),
-    loadRemoved: () => sources.loadRemoved(),
+    find: async (text) => sources.find(text),
+    add: change(async (...args) => sources.add(...args)),
+    remove: change(async (...args) => sources.remove(...args)),
+    loadRemoved: async () => sources.loadRemoved(),
   }
   return {
     watched,
@@ -168,7 +188,24 @@ const watchTracker = (tracker: Tracker, sources: SourceStore) => {
   }
 }
 
-export const useWorkspace = ({ tracker, sources, planStore, today }: Services) => {
+/** Does this step once the one before it is over. */
+const after = async <Result>(
+  before: Promise<unknown>,
+  step: () => Promise<Result>,
+): Promise<Result> => {
+  await before
+  return step()
+}
+
+type WorkspaceState = {
+  /** `null` until it is loaded. */
+  workspace: Workspace | null
+  failed: boolean
+  notice: Notice | null
+  dismiss: () => void
+}
+
+export const useWorkspace = ({ tracker, sources, planStore, today }: Services): WorkspaceState => {
   const [data, setData] = useState<Data | null>(null)
   const [failed, setFailed] = useState(false)
   const queueRef = useRef<Promise<unknown>>(Promise.resolve())
@@ -191,7 +228,9 @@ export const useWorkspace = ({ tracker, sources, planStore, today }: Services) =
         planStore.load(),
         sources.loadRemoved(),
       ])
-      if (!known) startOver()
+      if (!known) {
+        startOver()
+      }
       const work = { projects, issues, people, sources: chosen, removed }
       loadedRef.current = { ...plan, ...work, added: plan.people, today: today() }
       return loadedRef.current
@@ -200,36 +239,47 @@ export const useWorkspace = ({ tracker, sources, planStore, today }: Services) =
   )
 
   useEffect(() => {
-    const start = () =>
-      fetchData().then(
-        (next) => {
-          setData((now) => (now && unsavedRef.current > 0 ? now : next))
-        },
-        (reason: unknown) => {
-          console.error(reason)
-          setFailed(true)
-        },
-      )
-    queueRef.current = queueRef.current.then(start)
+    const start = async (): Promise<void> => {
+      const next = await noThrow(fetchData)
+      if (isNormalizedError(next)) {
+        console.error(next.cause)
+        setFailed(true)
+        return
+      }
+      setData((now) => (now && unsavedRef.current > 0 ? now : next))
+    }
+    queueRef.current = after(queueRef.current, start)
   }, [fetchData])
 
   // A tab can stay open overnight, and must not save yesterday as the day something happened.
   useEffect(() => {
-    const refresh = async () => {
-      if (unsavedRef.current > 0) return
-      const next = await fetchData()
-      if (unsavedRef.current > 0) return
+    const refresh = async (): Promise<void> => {
+      if (unsavedRef.current > 0) {
+        return
+      }
+      const next = await noThrow(fetchData)
+      if (isNormalizedError(next)) {
+        // It tries again in a minute.
+        console.error(next.cause)
+        return
+      }
+      if (unsavedRef.current > 0) {
+        return
+      }
       setData((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next))
     }
     // What others changed shows within a minute, and right away for someone who comes back.
-    const look = () => {
+    const look = (): void => {
       setData((now) => (now && now.today !== today() ? { ...now, today: today() } : now))
-      if (document.visibilityState === 'hidden') return
-      // It tries again in a minute.
-      queueRef.current = queueRef.current.then(refresh).catch(console.error)
+      if (document.visibilityState === 'hidden') {
+        return
+      }
+      queueRef.current = after(queueRef.current, refresh)
     }
-    const stay = (event: BeforeUnloadEvent) => {
-      if (unsavedRef.current > 0 || hasDrafts()) event.preventDefault()
+    const stay = (event: BeforeUnloadEvent): void => {
+      if (unsavedRef.current > 0 || hasDrafts()) {
+        event.preventDefault()
+      }
     }
     window.addEventListener('beforeunload', stay)
     const timer = setInterval(look, ONE_MINUTE)
@@ -242,66 +292,61 @@ export const useWorkspace = ({ tracker, sources, planStore, today }: Services) =
   }, [today, fetchData])
 
   const run = useCallback(
-    <Result>(
+    async <Result>(
       change: () => Promise<Result>,
-      next?: Notice | ((result: Result) => Notice),
-      expected?: Expected,
-    ): Promise<boolean> => {
+      { notice: next, expected }: RunOptions<Result> = {},
+    ): Promise<Outcome> => {
       unsavedRef.current += 1
       lastRunRef.current += 1
       const thisRun = lastRunRef.current
-      const show = (fields: (Partial<Issue & Project> & Leaving) | undefined) => {
-        const change = <One extends Issue | Project>(one: One): One =>
+      const show = (fields: (Partial<Issue & Project> & Leaving) | undefined): void => {
+        const withFields = <One extends Issue | Project>(one: One): One =>
           one.id === expected?.id ? { ...one, ...fields } : one
         setData(
           (now) =>
             now && {
               ...now,
-              projects: now.projects.map(change),
-              issues: now.issues.map(change),
+              projects: now.projects.map((one) => withFields(one)),
+              issues: now.issues.map((one) => withFields(one)),
             },
         )
       }
-      if (expected) show(expected)
+      if (expected) {
+        show(expected)
+      }
       // What shows at once can be undone at once. And the undo of the change before this one would
       // now undo the wrong thing.
       const isShown = expected !== undefined && typeof next !== 'function'
       setNotice(isShown ? (next ?? null) : null)
-      const save = async () => {
-        let saved = true
-        let said: Notice | null = null
-        try {
+      const save = async (): Promise<Outcome> => {
+        const said = await noThrow(async () => {
           const result = await change()
-          said = typeof next === 'function' ? next(result) : (next ?? null)
-        } catch (reason) {
-          console.error(reason)
-          saved = false
+          return typeof next === 'function' ? next(result) : (next ?? null)
+        })
+        const isSaved = !isNormalizedError(said)
+        if (!isSaved) {
+          const { cause } = said
+          console.error(cause)
           if (expected) {
             const { issues = [], projects = [] } = loadedRef.current ?? {}
             const before = [...issues, ...projects].find(({ id }) => id === expected.id)
             show({ isGone: false, ...before })
           }
           const { message: text, link } =
-            reason instanceof Refusal
-              ? reason
+            cause instanceof Refusal
+              ? cause
               : { message: 'That change could not be saved. Try again.', link: undefined }
           setNotice({ text, ...(link && { link }), stays: true })
         }
         unsavedRef.current -= 1
+        const outcome = isSaved ? 'saved' : 'not-saved'
         // Also after a failure: a change made of several saves may have saved some of them.
-        try {
-          const isPlanOnly = saved && !isChanged()
-          const latest = await fetchData(isPlanOnly ? loadedRef.current : null)
-          // Someone can have moved the next card by now.
-          if (unsavedRef.current === 0) setData(latest)
-          // Together with what it is about. The message of a newer change stays, with its undo. So
-          // does one about a change before this one that could not be saved.
-          if (saved && !isShown && thisRun === lastRunRef.current)
-            setNotice((now) => (now?.stays ? now : said))
-        } catch (reason) {
-          console.error(reason)
+        const isPlanOnly = isSaved && !isChanged()
+        const latest = await noThrow(async () => fetchData(isPlanOnly ? loadedRef.current : null))
+        if (isNormalizedError(latest)) {
+          console.error(latest.cause)
           // What was not saved matters more, and the screen has said that by now.
-          if (saved)
+          if (isSaved) {
             setNotice((now) =>
               now?.stays
                 ? now
@@ -310,10 +355,21 @@ export const useWorkspace = ({ tracker, sources, planStore, today }: Services) =
                     stays: true,
                   },
             )
+          }
+          return outcome
         }
-        return saved
+        // Someone can have moved the next card by now.
+        if (unsavedRef.current === 0) {
+          setData(latest)
+        }
+        // Together with what it is about. The message of a newer change stays, with its undo. So
+        // does one about a change before this one that could not be saved.
+        if (isSaved && !isShown && thisRun === lastRunRef.current) {
+          setNotice((now) => (now?.stays ? now : said))
+        }
+        return outcome
       }
-      const result = queueRef.current.then(save)
+      const result = after(queueRef.current, save)
       queueRef.current = result
       return result
     },
@@ -321,17 +377,19 @@ export const useWorkspace = ({ tracker, sources, planStore, today }: Services) =
   )
 
   const workspace = useMemo((): Workspace | null => {
-    if (!data) return null
+    if (!data) {
+      return null
+    }
     const { teams } = data
-    const isMember = ({ id }: Person) =>
+    const isMember = ({ id }: Person): boolean =>
       teams.some(({ members }) => members.some(({ personId }) => personId === id))
     // The tracker has the latest name.
-    const isNew = ({ id }: Person) => data.people.every((one) => one.id !== id)
-    const added = data.added.filter(isNew)
+    const isNew = ({ id }: Person): boolean => data.people.every((one) => one.id !== id)
+    const added = data.added.filter((person) => isNew(person))
     const named = [...data.people, ...added]
     const { periods, unused } = allPeriods(teams, data.periods, data.today)
     return {
-      people: [...data.people, ...added.filter(isMember)],
+      people: [...data.people, ...added.filter((person) => isMember(person))],
       teams,
       sources: data.sources,
       removed: data.removed,
@@ -340,8 +398,8 @@ export const useWorkspace = ({ tracker, sources, planStore, today }: Services) =
       isUsed: ({ id }) => data.periods.some((one) => one.id === id),
       projects: planProjects(
         {
-          projects: data.projects.filter(({ isGone }) => !isGone),
-          issues: data.issues.filter(({ isGone }) => !isGone),
+          projects: data.projects.filter(({ isGone }) => isGone !== true),
+          issues: data.issues.filter(({ isGone }) => isGone !== true),
         },
         { ...data, periods },
       ),
@@ -357,8 +415,10 @@ export const useWorkspace = ({ tracker, sources, planStore, today }: Services) =
   // An undo can change something that is not on screen, so it says that it worked.
   const shown = useMemo((): Notice | null => {
     const undo = notice?.undo
-    if (!undo) return notice
-    const undoAndSay = async () => {
+    if (!undo) {
+      return notice
+    }
+    const undoAndSay = async (): Promise<void> => {
       await undo()
       setNotice((now) => now ?? { text: 'Undone.' })
     }

@@ -1,13 +1,11 @@
 import { useState } from 'react'
+import { isNormalizedError, noThrowSync } from '../noThrow.ts'
 
-const keyFor = (name: string) => `plankeeper ${name}`
+const keyFor = (name: string): string => `plankeeper ${name}`
 
 const read = (name: string): string | null => {
-  try {
-    return window.localStorage.getItem(keyFor(name))
-  } catch {
-    return null
-  }
+  const kept = noThrowSync(() => globalThis.localStorage.getItem(keyFor(name)))
+  return isNormalizedError(kept) ? null : kept
 }
 
 /**
@@ -19,13 +17,12 @@ export const useRemembered = (
   initial: string,
 ): [value: string, change: (value: string) => void] => {
   const [value, setValue] = useState(() => read(name) ?? initial)
-  const change = (next: string) => {
+  const change = (next: string): void => {
     setValue(next)
-    try {
-      window.localStorage.setItem(keyFor(name), next)
-    } catch {
-      // It still changes on screen.
-    }
+    // When the browser refuses, it still changes on screen.
+    noThrowSync(() => {
+      globalThis.localStorage.setItem(keyFor(name), next)
+    })
   }
   return [value, change]
 }

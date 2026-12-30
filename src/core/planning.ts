@@ -1,11 +1,13 @@
 /** The state, the dates, and the priority of a project. */
-import { isWithin, type Day, type Span } from './day.ts'
-import type { Project, ProjectPlan, Period, PlannedProject } from './model.ts'
+import { type Day, isWithin, type Span } from './day.ts'
+import type { Period, PlannedProject, Project, ProjectPlan } from './model.ts'
 
 export type ProjectState = 'active' | 'not-started' | 'finished'
 
 export const projectState = (project: Project, today: Day): ProjectState => {
-  if (project.finishedOn !== null) return 'finished'
+  if (project.finishedOn !== null) {
+    return 'finished'
+  }
   return project.startOn !== null && project.startOn <= today ? 'active' : 'not-started'
 }
 
@@ -22,7 +24,9 @@ export const endMemory = (
   const before = project.dueOn
   const isUndo = to === before
   const after = isUndo ? from : to
-  if (after === before) return {}
+  if (after === before) {
+    return {}
+  }
   const isMoved = before !== null && projectState(project, today) !== 'not-started'
   return {
     // Without an end date, there is nothing to be firm about.
@@ -54,7 +58,9 @@ export const moveDates = (
   change: { startOn: Day | null } | { dueOn: Day | null },
 ): Dates => {
   const next = { startOn, dueOn, ...change }
-  if (next.startOn === null || next.dueOn === null || next.startOn <= next.dueOn) return next
+  if (next.startOn === null || next.dueOn === null || next.startOn <= next.dueOn) {
+    return next
+  }
   return 'startOn' in change ? { ...next, dueOn: null } : { ...next, startOn: null }
 }
 
@@ -70,7 +76,7 @@ export const movedOutOf = ({ id }: Period, projects: readonly PlannedProject[]):
   projects.filter(({ plan }) => plan.leftPeriodIds.includes(id))
 
 export const byPriority = (projects: readonly PlannedProject[]): PlannedProject[] =>
-  projects.toSorted((a, b) => a.plan.rank - b.plan.rank)
+  projects.toSorted((one, other) => one.plan.rank - other.plan.rank)
 
 /** Whether a project comes before another one. Those of an earlier period do. */
 export const isAbove = (one: PlannedProject, other: PlannedProject): boolean =>
@@ -96,7 +102,11 @@ export const rankAt = (
   const before = others[place - 1]?.plan.rank
   const after = others[place]?.plan.rank
   const ranks = plans.map(({ rank }) => rank)
-  if (before === undefined) return Math.min(after ?? 2, ...ranks) - 1
-  if (after === undefined) return Math.max(before, ...ranks) + 1
+  if (before === undefined) {
+    return Math.min(after ?? 2, ...ranks) - 1
+  }
+  if (after === undefined) {
+    return Math.max(before, ...ranks) + 1
+  }
   return (before + Math.min(after, ...ranks.filter((rank) => rank > before))) / 2
 }

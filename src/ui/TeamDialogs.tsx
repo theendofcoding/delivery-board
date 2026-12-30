@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type ReactElement, useEffect, useRef, useState } from 'react'
 import { busyDays } from '../core/calendar.ts'
 import type { Span } from '../core/day.ts'
 import type { Member, Team } from '../core/model.ts'
@@ -20,7 +20,7 @@ import {
   spanText,
 } from './parts.tsx'
 import { focusNext, goTo, slugFor, teamHref } from './route.ts'
-import type { Workspace } from './useWorkspace.ts'
+import type { Outcome, Workspace } from './useWorkspace.ts'
 
 /** The dates someone is away. Each change saves on its own. */
 const TimeOff = ({
@@ -34,28 +34,32 @@ const TimeOff = ({
     from: Member['timeOff']
     to: Member['timeOff']
     added: Span | null
-  }) => Promise<boolean>
-}) => {
+  }) => Promise<Outcome>
+}): ReactElement => {
   const [from, setFrom] = useState('')
   // One click can leave the form and remove other dates, before the first of both is saved.
   const latestRef = useRef(timeOff)
   useEffect(() => {
     latestRef.current = timeOff
   }, [timeOff])
-  const save = async (added: Span | null, removed: Span) => {
+  const save = async (added: Span | null, removed: Span): Promise<Outcome> => {
     const before = latestRef.current
-    const others = before.filter(({ from, to }) => from !== removed.from || to !== removed.to)
-    latestRef.current = [...others, ...(added ? [added] : [])].toSorted((a, b) =>
-      a.from.localeCompare(b.from),
+    const others = before.filter((span) => span.from !== removed.from || span.to !== removed.to)
+    latestRef.current = [...others, ...(added ? [added] : [])].toSorted((one, other) =>
+      one.from.localeCompare(other.from),
     )
-    const saved = await onSave({ from: before, to: latestRef.current, added })
-    if (!saved) latestRef.current = timeOff
-    return saved
+    const outcome = await onSave({ from: before, to: latestRef.current, added })
+    if (outcome !== 'saved') {
+      latestRef.current = timeOff
+    }
+    return outcome
   }
-  const add = (form: HTMLFormElement, to: string) => {
+  const add = (form: HTMLFormElement, to: string): void => {
     const span = { from, to }
-    void save(span, span).then((saved) => {
-      if (!saved) return
+    void save(span, span).then((outcome) => {
+      if (outcome !== 'saved') {
+        return
+      }
       form.reset()
       setFrom('')
     })
@@ -90,8 +94,9 @@ const TimeOff = ({
         className="inline"
         onBlur={({ currentTarget: form, relatedTarget }) => {
           // Someone who leaves without "Add" expects these dates to save, like the other fields.
-          if (form.contains(relatedTarget) || form.matches(':active')) return
-          if (!form.checkValidity()) return
+          if (form.contains(relatedTarget) || form.matches(':active') || !form.checkValidity()) {
+            return
+          }
           const to = readForm(form)('to')
           afterClick(() => {
             add(form, to)
@@ -139,14 +144,20 @@ export const MemberDialog = ({
   team: Team
   member: Member
   onClose: () => void
-}) => {
+}): ReactElement => {
   const { nameOf, planStore, run } = workspace
   const { personId } = member
   const name = nameOf(personId)
-  const save = (fields: Partial<MemberFields>, before: Partial<MemberFields>, text: string) =>
-    run(() => planStore.saveMember(team.id, personId, fields), {
-      text,
-      undo: () => run(() => planStore.saveMember(team.id, personId, before)),
+  const save = async (
+    fields: Partial<MemberFields>,
+    before: Partial<MemberFields>,
+    text: string,
+  ): Promise<Outcome> =>
+    run(async () => planStore.saveMember(team.id, personId, fields), {
+      notice: {
+        text,
+        undo: async () => run(async () => planStore.saveMember(team.id, personId, before)),
+      },
     })
   return (
     <Dialog title={name} onClose={onClose}>
@@ -183,20 +194,23 @@ export const MemberDialog = ({
       <TimeOff
         member={member}
         workspace={workspace}
-        onSave={({ from, to, added }) => {
+        onSave={async ({ from, to, added }) => {
           const touched = workspace.projects.filter((one) => {
-            const busy = one.project.finishedOn === null && busyDays(one, workspace)
+            const busy = one.project.finishedOn === null ? busyDays(one, workspace) : null
             return (
               added !== null &&
               one.plan.personIds.includes(personId) &&
-              busy &&
+              busy !== null &&
               busy.from <= added.to &&
               busy.to >= added.from
             )
           })
           const turns = turnsOf(personId, workspace.periods).filter(
-            ({ from, to }) =>
-              added !== null && to >= workspace.today && from <= added.to && to >= added.from,
+            (turn) =>
+              added !== null &&
+              turn.to >= workspace.today &&
+              turn.from <= added.to &&
+              turn.to >= added.from,
           )
           const things = [
             ...touched.map(({ project }) => `“${project.title}”`),
@@ -216,10 +230,13 @@ export const MemberDialog = ({
 
 /** An id that reads well in a link, and that no other team has. */
 const idFor = (name: string, teams: readonly Team[]): string => {
-  const slug = slugFor(name) || 'team'
-  const isTaken = (id: string) => teams.some((one) => one.id === id)
-  let id = slug
-  for (let number = 2; isTaken(id); number += 1) id = `${slug}-${number}`
+  const slug = slugFor(name)
+  const first = slug === '' ? 'team' : slug
+  const isTaken = (id: string): boolean => teams.some((one) => one.id === id)
+  let id = first
+  for (let number = 2; isTaken(id); number += 1) {
+    id = `${first}-${number}`
+  }
   return id
 }
 
@@ -235,7 +252,7 @@ export const NewTeamForm = ({
 }: {
   workspace: Workspace
   onDone?: () => void
-}) => {
+}): ReactElement => {
   const [isSaving, setIsSaving] = useState(false)
   return (
     <form
@@ -249,9 +266,11 @@ export const NewTeamForm = ({
           members: [],
         }
         setIsSaving(true)
-        void run(() => planStore.createTeam(team)).then((saved) => {
+        void run(async () => planStore.createTeam(team)).then((outcome) => {
           setIsSaving(false)
-          if (!saved) return
+          if (outcome !== 'saved') {
+            return
+          }
           focusNext('who')
           goTo(teamHref(team.id))
           onDone?.()
@@ -272,7 +291,7 @@ export const NewTeamDialog = ({
 }: {
   workspace: Workspace
   onClose: () => void
-}) => (
+}): ReactElement => (
   <Dialog title="New team" closeText="Cancel" onClose={onClose}>
     <NewTeamForm workspace={workspace} onDone={onClose} />
     <p>

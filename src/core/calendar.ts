@@ -1,13 +1,13 @@
 /** When people are busy, and when their work is finished. Everything counts in working days. */
 import {
   addDays,
+  type Day,
   daysOf,
   isWithin,
   isWorkday,
   latest,
-  WORKDAYS_PER_WEEK,
-  type Day,
   type Span,
+  WORKDAYS_PER_WEEK,
 } from './day.ts'
 import type { Period, PlannedProject, WholePlan } from './model.ts'
 import { isAbove } from './planning.ts'
@@ -17,17 +17,23 @@ import { isInOneOf, projectLimit, timeOffOf, turnsOf } from './team.ts'
 export type Commitment = Span & { planned: PlannedProject }
 
 /** The working days that a duration takes. */
-export const workdaysIn = (weeks: number, bufferShare: number): number =>
+export const workdaysIn = (weeks: number, bufferShare: number): number => {
   // Rounded first, because 5 weeks and 20% is not exactly 30 for a computer.
-  Math.max(Math.ceil(Number((weeks * WORKDAYS_PER_WEEK * (1 + bufferShare)).toFixed(6))), 1)
+  const workdays = Number((weeks * WORKDAYS_PER_WEEK * (1 + bufferShare)).toFixed(6))
+  return Math.max(Math.ceil(workdays), 1)
+}
 
 /** The day that many working days are over, counting the first one. Some days may not count. */
 export const finishOn = (from: Day, workdays: number, isOff: (day: Day) => boolean): Day => {
   let day = from
   let left = workdays
   for (;;) {
-    if (isWorkday(day) && !isOff(day)) left -= 1
-    if (left <= 0) return day
+    if (isWorkday(day) && !isOff(day)) {
+      left -= 1
+    }
+    if (left <= 0) {
+      return day
+    }
     day = addDays(day, 1)
   }
 }
@@ -47,12 +53,19 @@ const projectsOn = (day: Day, commitments: readonly Commitment[]): number =>
 const commitmentsWith = (personId: string, commitments: readonly Commitment[]): Commitment[] =>
   commitments.filter(({ planned }) => planned.plan.personIds.includes(personId))
 
+/**
+ * What else goes on around a project or a turn. What pauses a project depends on the ones above it, so
+ * these are the commitments to look in.
+ */
+export type Around = Pick<WholePlan, 'periods'> & { commitments: readonly Commitment[] }
+/** The same, on a day. */
+export type AroundToday = Around & Pick<WholePlan, 'today'>
+
 /** Whether a person is there, and already has as many projects as they can have at once. */
 export const fullOn = (
   personId: string,
   period: Period,
-  periods: readonly Period[],
-  commitments: readonly Commitment[],
+  { periods, commitments }: Around,
 ): ((day: Day) => boolean) => {
   const limit = projectLimit(period.team, personId)
   const timeOff = timeOffOf(personId, periods)
@@ -68,8 +81,7 @@ export const pausedOn = (
   planned: PlannedProject,
   personIds: readonly string[],
   period: Period,
-  periods: readonly Period[],
-  commitments: readonly Commitment[],
+  { periods, commitments }: Around,
 ): ((day: Day) => boolean) => {
   const above = commitments.filter((one) => isAbove(one.planned, planned))
   const people = personIds.map((personId) => ({
@@ -87,27 +99,28 @@ export const pausedOn = (
     )
 }
 
-/** What pauses a project depends on the ones above it, so these are the commitments to look in. */
-type Around = Pick<WholePlan, 'periods' | 'today'> & { commitments: readonly Commitment[] }
-
-const endIn = (planned: PlannedProject, { periods, commitments }: Around): Day | null => {
+const endIn = (planned: PlannedProject, around: Around): Day | null => {
   const { plan, period } = planned
   const { startOn, dueOn } = planned.project
-  if (dueOn !== null) return dueOn
-  if (startOn === null || plan.durationWeeks === null || period === null) return null
+  if (dueOn !== null) {
+    return dueOn
+  }
+  if (startOn === null || period === null || plan.durationWeeks === null) {
+    return null
+  }
   const workdays = workdaysIn(plan.durationWeeks, period.team.bufferShare)
-  return finishOn(
-    startOn,
-    workdays,
-    pausedOn(planned, plan.personIds, period, periods, commitments),
-  )
+  return finishOn(startOn, workdays, pausedOn(planned, plan.personIds, period, around))
 }
 
 /** The same as `busyDays`, with the commitments of the projects above it. */
-export const busyDaysIn = (planned: PlannedProject, around: Around): Span | null => {
+export const busyDaysIn = (planned: PlannedProject, around: AroundToday): Span | null => {
   const { startOn, finishedOn } = planned.project
-  if (startOn === null || planned.period === null) return null
-  if (finishedOn !== null) return { from: startOn, to: finishedOn }
+  if (startOn === null || planned.period === null) {
+    return null
+  }
+  if (finishedOn !== null) {
+    return { from: startOn, to: finishedOn }
+  }
   const end = endIn(planned, around) ?? planned.period.endOn
   return { from: startOn, to: latest(end, startOn <= around.today ? around.today : startOn) }
 }
@@ -117,16 +130,34 @@ const isOpenEnded = ({ project, plan }: PlannedProject): boolean =>
   project.dueOn === null && project.finishedOn === null && plan.durationWeeks !== null
 
 export const commitmentsOf = ({ projects, periods, today }: WholePlan): Commitment[] => {
-  const spans = new Map<PlannedProject, Commitment>()
-  const add = (planned: PlannedProject) => {
-    const span = busyDaysIn(planned, { periods, today, commitments: [...spans.values()] })
-    if (span) spans.set(planned, { planned, ...span })
+  const found: Commitment[] = []
+  const add = (planned: PlannedProject): void => {
+    const span = busyDaysIn(planned, { periods, today, commitments: found })
+    if (span) {
+      found.push({ planned, ...span })
+    }
   }
-  for (const one of projects) if (!isOpenEnded(one)) add(one)
-  for (const one of projects.filter(isOpenEnded).toSorted((a, b) => (isAbove(a, b) ? -1 : 1)))
+  for (const one of projects) {
+    if (!isOpenEnded(one)) {
+      add(one)
+    }
+  }
+  const openEnded = projects
+    .filter((one) => isOpenEnded(one))
+    .toSorted((one, other) => (isAbove(one, other) ? -1 : 1))
+  for (const one of openEnded) {
     add(one)
-  return projects.flatMap((one) => spans.get(one) ?? [])
+  }
+  const byProject = new Map(found.map((one) => [one.planned, one]))
+  return projects.flatMap((one) => byProject.get(one) ?? [])
 }
+
+/** What goes on around anything in the whole plan. */
+export const aroundIn = (whole: WholePlan): AroundToday => ({
+  periods: whole.periods,
+  commitments: commitmentsOf(whole),
+  today: whole.today,
+})
 
 const above = (planned: PlannedProject, whole: WholePlan): Commitment[] =>
   isOpenEnded(planned)

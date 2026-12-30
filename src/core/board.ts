@@ -1,11 +1,11 @@
 /** What the board shows about an issue, besides its status. */
-import { daysBetween, type Day } from './day.ts'
+import { type Day, daysBetween } from './day.ts'
 import {
   currentStatus,
+  type Issue,
   lastMovedOn,
   type PlannedProject,
   type Status,
-  type Issue,
 } from './model.ts'
 import { projectState } from './planning.ts'
 import { areAllDone } from './progress.ts'
@@ -35,7 +35,7 @@ export const issuesOnBoard = (
   { personIds = [], isChosen = false }: { personIds?: readonly string[]; isChosen?: boolean } = {},
 ): Issue[] => {
   const state = projectState(project, today)
-  const isAsked = ({ assigneeId }: Issue) =>
+  const isAsked = ({ assigneeId }: Issue): boolean =>
     state === 'not-started' && assigneeId !== null && personIds.includes(assigneeId)
   return issues.filter(
     (issue) =>
@@ -53,24 +53,30 @@ export const hasRow = (
   { project, issues }: PlannedProject,
   shown: readonly Issue[],
   today: Day,
-  { isForEveryone, hidesDone }: { isForEveryone: boolean; hidesDone: boolean },
+  { isForEveryone, isDoneHidden }: { isForEveryone: boolean; isDoneHidden: boolean },
 ): boolean =>
-  shown.some((issue) => !hidesDone || currentStatus(issue) !== 'done') ||
-  (isForEveryone && projectState(project, today) === 'active' && !(hidesDone && areAllDone(issues)))
+  shown.some((issue) => !isDoneHidden || currentStatus(issue) !== 'done') ||
+  (isForEveryone &&
+    projectState(project, today) === 'active' &&
+    !(isDoneHidden && areAllDone(issues)))
 
 /** How many days an issue has been blocked, or has waited long in another status. Otherwise `null`. */
 export const daysWaiting = (issue: Issue, today: Day): number | null => {
   const status = currentStatus(issue)
   const days = daysInStatus(issue, today)
-  if (status === 'blocked') return days
+  if (status === 'blocked') {
+    return days
+  }
   return status !== 'todo' && status !== 'done' && days >= LONG_IN_STATUS_DAYS ? days : null
 }
 
 /** The issues with this status. Started work that waits longest comes first, and new results do. */
 export const inLane = (issues: readonly Issue[], status: Status): Issue[] => {
   const cards = issues.filter((issue) => currentStatus(issue) === status)
-  if (status === 'todo') return cards
-  const movedOn = (issue: Issue) => lastMovedOn(issue) ?? issue.createdOn
-  const oldestFirst = cards.toSorted((a, b) => movedOn(a).localeCompare(movedOn(b)))
+  if (status === 'todo') {
+    return cards
+  }
+  const movedOn = (issue: Issue): string => lastMovedOn(issue) ?? issue.createdOn
+  const oldestFirst = cards.toSorted((one, other) => movedOn(one).localeCompare(movedOn(other)))
   return status === 'done' ? oldestFirst.toReversed() : oldestFirst
 }

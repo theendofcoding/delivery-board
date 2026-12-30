@@ -1,8 +1,8 @@
 /** Projects that wait for other ones: one should start after those end. SPEC.md has the rules. */
-import { addDays, latest, nextWorkday, type Day } from './day.ts'
+import { plannedEnd } from './calendar.ts'
+import { addDays, type Day, latest, nextWorkday } from './day.ts'
 import type { PlannedProject, WholePlan } from './model.ts'
 import { projectState } from './planning.ts'
-import { plannedEnd } from './calendar.ts'
 import { busyUntil } from './staffing.ts'
 
 /** The ones that hold this project up. A delivered one does not anymore. */
@@ -30,14 +30,18 @@ export const isWaitingFor = (
   projects: readonly PlannedProject[],
 ): boolean => {
   const met = new Set<string>()
-  const leadsThere = (one: PlannedProject): boolean =>
+  const canReachOther = (one: PlannedProject): boolean =>
     waitsFor(one, projects).some((next) => {
-      if (next.project.id === other.project.id) return true
-      if (met.has(next.project.id)) return false
+      if (next.project.id === other.project.id) {
+        return true
+      }
+      if (met.has(next.project.id)) {
+        return false
+      }
       met.add(next.project.id)
-      return leadsThere(next)
+      return canReachOther(next)
     })
-  return leadsThere(planned)
+  return canReachOther(planned)
 }
 
 /** The project it waits for that waits for it too, or `null` when there is no circle. */
@@ -65,11 +69,11 @@ export const lastToEnd = (planned: PlannedProject, whole: WholePlan): LastToEnd 
   const ends = waitsFor(planned, whole.projects).map((one): LastToEnd => {
     const { end, isAtBest } = endOf(one, whole)
     // While it is not delivered, it is not over before today.
-    return { planned: one, end: end && latest(end, whole.today), isAtBest }
+    return { planned: one, end: end === null ? null : latest(end, whole.today), isAtBest }
   })
   return (
     ends.find(({ end }) => end === null) ??
-    ends.toSorted((a, b) => (a.end ?? '').localeCompare(b.end ?? '')).at(-1) ??
+    ends.toSorted((one, other) => (one.end ?? '').localeCompare(other.end ?? '')).at(-1) ??
     null
   )
 }
@@ -92,14 +96,26 @@ export type Wait = {
 /** What is wrong with the dates of a project that waits for another one, or `null`. */
 export const waitProblem = (planned: PlannedProject, whole: WholePlan): Wait | null => {
   const { project } = planned
-  if (project.finishedOn !== null) return null
+  if (project.finishedOn !== null) {
+    return null
+  }
   const circle = circleWith(planned, whole.projects)
-  if (circle) return { on: circle, problem: 'circle' }
-  if (project.startOn === null) return null
+  if (circle) {
+    return { on: circle, problem: 'circle' }
+  }
+  if (project.startOn === null) {
+    return null
+  }
   const last = lastToEnd(planned, whole)
-  if (last === null) return null
+  if (last === null) {
+    return null
+  }
   const { planned: on, end, isAtBest } = last
-  if (projectState(project, whole.today) === 'active') return { on, problem: 'started' }
-  if (end === null) return { on, problem: 'no-end' }
+  if (projectState(project, whole.today) === 'active') {
+    return { on, problem: 'started' }
+  }
+  if (end === null) {
+    return { on, problem: 'no-end' }
+  }
   return project.startOn <= end ? { on, problem: 'early', until: end, isAtBest } : null
 }

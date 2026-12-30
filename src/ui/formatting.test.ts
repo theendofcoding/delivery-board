@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
+import type { Transaction } from '@tiptap/pm/state'
 import { Editor, type JSONContent } from '@tiptap/react'
 import { expect, it } from 'vitest'
 import {
-  documentOf,
   canEdit,
+  documentOf,
   formatting,
   fromMarkdown,
   isCode,
@@ -11,7 +12,7 @@ import {
   withChecked,
 } from './formatting.ts'
 
-const through = (text: string) => toMarkdown(fromMarkdown(text))
+const through = (text: string): string => toMarkdown(fromMarkdown(text))
 
 it.each([
   'One\nline after the other\n\nAnd a paragraph',
@@ -74,17 +75,17 @@ it.each([
   '- [ ] a\n    ```sh\n    npm i\n    ```',
 ])('keeps the code inside the list of %j', (text) => {
   expect(canEdit(text)).toBe(true)
-  const code = /(npm i|a:)(\n\s+[-\w].*)?/
+  const code = /(npm i|a:)(\n\s+[-\w].*)?/u
   const find = (node: JSONContent): string[] =>
     node.type === 'codeBlock'
       ? [node.content?.[0]?.text ?? '']
       : (node.content ?? []).flatMap((child) => find(child))
   expect(find(fromMarkdown(text))).toHaveLength(1)
-  expect(find(fromMarkdown(through(text)))).toEqual(find(fromMarkdown(text)))
+  expect(find(fromMarkdown(through(text)))).toStrictEqual(find(fromMarkdown(text)))
   expect(find(fromMarkdown(text))[0]).toMatch(code)
 })
 
-const typed = (...content: JSONContent[]) =>
+const typed = (...content: JSONContent[]): string =>
   toMarkdown({ type: 'doc', content: [{ type: 'paragraph', content }] })
 
 it('writes what someone types so that it reads the same', () => {
@@ -104,10 +105,11 @@ it('writes what someone types so that it reads the same', () => {
     '1) go',
     'my_app_x',
     '_a_ __b__',
-  ])
-    expect(fromMarkdown(typed({ type: 'text', text })).content).toEqual([
+  ]) {
+    expect(fromMarkdown(typed({ type: 'text', text })).content).toStrictEqual([
       { type: 'paragraph', content: [{ type: 'text', text }] },
     ])
+  }
   const bold = { type: 'text', text: 'bold ', marks: [{ type: 'bold' }] }
   expect(typed(bold, { type: 'text', text: 'and not' })).toBe('**bold** and not')
 })
@@ -121,12 +123,19 @@ it.each([
   '1.\n2.',
 ])('keeps the empty items of %j', (text) => {
   expect(canEdit(text)).toBe(true)
-  expect(through(text).replaceAll(/[ \n]+/g, ' ')).toBe(text.replaceAll(/[ \n]+/g, ' '))
+  expect(through(text).replaceAll(/[ \n]+/gu, ' ')).toBe(text.replaceAll(/[ \n]+/gu, ' '))
 })
 
 it('keeps every cell of a table with merged cells, or lists in them', () => {
-  const text = (words: string) => ({ type: 'paragraph', content: [{ type: 'text', text: words }] })
-  const cell = (words: string, attrs = {}) => ({ type: 'tableCell', attrs, content: [text(words)] })
+  const text = (words: string): JSONContent => ({
+    type: 'paragraph',
+    content: [{ type: 'text', text: words }],
+  })
+  const cell = (words: string, attributes = {}): JSONContent => ({
+    type: 'tableCell',
+    attrs: attributes,
+    content: [text(words)],
+  })
   const list = ['x', 'y'].map((one) => ({ type: 'listItem', content: [text(one)] }))
   const rows = [
     [cell('Title', { colspan: 2 })],
@@ -151,7 +160,7 @@ it.each([
 })
 
 it('keeps two lists apart', () => {
-  const list = (type: string, item: string) => ({
+  const list = (type: string, item: string): JSONContent => ({
     type,
     content: [
       { type: item, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a' }] }] },
@@ -161,7 +170,10 @@ it('keeps two lists apart', () => {
     type: 'doc',
     content: [list('bulletList', 'listItem'), { type: 'paragraph' }, list('taskList', 'taskItem')],
   })
-  expect(fromMarkdown(text).content?.map(({ type }) => type)).toEqual(['bulletList', 'taskList'])
+  expect(fromMarkdown(text).content?.map(({ type }) => type)).toStrictEqual([
+    'bulletList',
+    'taskList',
+  ])
 })
 
 it('checks an item, and changes nothing else', () => {
@@ -180,6 +192,15 @@ it('keeps an image in a paragraph, also inside a list', () => {
   expect(isBare(fromMarkdown(text))).toBe(false)
 })
 
+// The editor reads such a text as a number.
+it.each(['![2024](https://example.com/a.png)', '![a](https://example.com/a.png "2024")'])(
+  'keeps the number in %j',
+  (text) => {
+    expect(through(text)).toBe(text)
+    expect(canEdit(text)).toBe(true)
+  },
+)
+
 /** What an editor writes after someone types this, letter by letter. A new line is Enter. */
 const afterTyping = (text: string): string => {
   const editor = new Editor({ extensions: formatting((address) => address) })
@@ -191,9 +212,11 @@ const afterTyping = (text: string): string => {
       view.someProp('handleKeyDown', (handle) => handle(view, event))
       continue
     }
-    const insert = () => view.state.tr.insertText(letter, from, to)
+    const insert = (): Transaction => view.state.tr.insertText(letter, from, to)
     const isDone = view.someProp('handleTextInput', (type) => type(view, from, to, letter, insert))
-    if (isDone !== true) view.dispatch(insert())
+    if (isDone !== true) {
+      view.dispatch(insert())
+    }
   }
   const markdown = toMarkdown(editor.getJSON())
   editor.destroy()

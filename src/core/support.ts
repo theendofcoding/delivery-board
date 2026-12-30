@@ -1,12 +1,24 @@
 /** The support rotation: its turns, what is wrong with one, and who could take it. */
-import { fullOn, pausedOn, type Commitment } from './calendar.ts'
-import { addDays, daysOf, isWithin, isWorkday, latest, type Day, type Span } from './day.ts'
+import { type Around, type AroundToday, fullOn, pausedOn } from './calendar.ts'
+import {
+  addDays,
+  type Day,
+  daysOf,
+  earliest,
+  isWithin,
+  isWorkday,
+  latest,
+  type Span,
+} from './day.ts'
 import type { Member, Period, PlannedProject, Turn } from './model.ts'
+import { byFirstDifference } from './sorting.ts'
 import { isInOneOf, timeOffOf, turnsOf } from './team.ts'
 
 /** The turns of a period, one after the other, including those that nobody is on yet. */
 export const turnsIn = (period: Period): Turn[] => {
-  if (period.team.supportPeople === 0) return []
+  if (period.team.supportPeople === 0) {
+    return []
+  }
   const turns: Turn[] = []
   let from = period.startOn
   while (from <= period.endOn) {
@@ -16,7 +28,7 @@ export const turnsIn = (period: Period): Turn[] => {
       addDays(start, period.team.supportWeeks * 7 - 1),
       period.endOn,
       ...period.turns.filter((one) => one.from > start).map((one) => addDays(one.from, -1)),
-    ].reduce((a, b) => (a < b ? a : b))
+    ].reduce((one, other) => earliest(one, other))
     const turn = period.turns.find((one) => isWithin(start, one)) ?? {
       from: start,
       to: last,
@@ -81,14 +93,8 @@ export const turnsOff = (period: Period, periods: readonly Period[], today: Day)
     )
 
 /** Whether all of their projects can go on during the turn, because there is place for one more. */
-const hasRoom = (
-  personId: string,
-  turn: Span,
-  period: Period,
-  periods: readonly Period[],
-  commitments: readonly Commitment[],
-): boolean => {
-  const isFull = fullOn(personId, period, periods, commitments)
+const hasRoom = (personId: string, turn: Span, period: Period, around: Around): boolean => {
+  const isFull = fullOn(personId, period, around)
   return daysOf(turn).every((day) => !isWorkday(day) || !isFull(day))
 }
 
@@ -99,29 +105,36 @@ export const turnProblems = (
   personId: string,
   turn: Turn,
   period: Period,
-  periods: readonly Period[],
-  commitments: readonly Commitment[],
-  today: Day,
+  around: AroundToday,
 ): TurnProblem[] => {
+  const { periods, commitments, today } = around
   const member = period.team.members.find((one) => one.personId === personId)
-  if (!member) return ['not-on-team']
+  if (!member) {
+    return ['not-on-team']
+  }
   const problems: TurnProblem[] = []
-  if (!member.takesTurns) problems.push('not-in-rotation')
+  if (!member.takesTurns) {
+    problems.push('not-in-rotation')
+  }
   const rest = { from: latest(turn.from, today), to: turn.to }
   const timeOff = timeOffOf(personId, periods)
   const daysThere = daysOf(rest).filter((day) => isWorkday(day) && !isInOneOf(timeOff, day))
   const isProjectPaused = commitments.some((one) => {
     const { personIds } = one.planned.plan
     const own = one.planned.period ?? period
-    const isPaused = pausedOn(one.planned, personIds, own, periods, commitments)
+    const isPaused = pausedOn(one.planned, personIds, own, around)
     return (
       one.planned.project.finishedOn === null &&
       personIds.includes(personId) &&
       daysThere.some((day) => isWithin(day, one) && isPaused(day))
     )
   })
-  if (isAway(personId, rest, periods, turn)) problems.push('away')
-  if (isProjectPaused) problems.push('project-pauses')
+  if (isAway(personId, rest, periods, turn)) {
+    problems.push('away')
+  }
+  if (isProjectPaused) {
+    problems.push('project-pauses')
+  }
   return problems
 }
 
@@ -157,34 +170,41 @@ export const isListed = (list: readonly OnTurn[], personId: string, turn: Turn):
 /** Fills the turns that are not over, so that everyone gets about as many. */
 export const suggestTurns = (
   period: Period,
-  periods: readonly Period[],
-  commitments: readonly Commitment[],
-  today: Day,
+  around: AroundToday,
   /** Only when nobody else can. */
   avoided: readonly AvoidedTurn[] = [],
 ): TurnSuggestion[] => {
+  const { periods, commitments, today } = around
   let turns = turnsIn(period)
   const suggestions: TurnSuggestion[] = []
 
   const others = periods.filter((one) => one.id !== period.id)
-  const withOthers = () => [...others, { ...period, turns }]
+  const withOthers = (): Period[] => [...others, { ...period, turns }]
 
   /** What is over does not count: whoever is back or free by now can take the rest of a turn. */
   const restOf = ({ from, to }: Turn): Span => ({ from: latest(from, today), to })
-  const isOff = (personId: string, turn: Turn) => isAway(personId, restOf(turn), periods)
-  const isElsewhere = (personId: string, turn: Turn) => {
+  const isOff = (personId: string, turn: Turn): boolean => isAway(personId, restOf(turn), periods)
+  const isElsewhere = (personId: string, turn: Turn): boolean => {
     const rest = restOf(turn)
     return turnsOf(personId, others).some(({ from, to }) => from <= rest.to && rest.from <= to)
   }
-  const turnsWith = (personId: string) =>
+  const turnsWith = (personId: string): number =>
     turns.filter(({ personIds }) => personIds.includes(personId)).length
 
   const reasonAgainst = (personId: string, turn: Turn, most: number): Reason => {
-    if (isOff(personId, turn)) return 'off'
-    if (isElsewhere(personId, turn)) return 'other-team'
-    if (isListed(avoided, personId, turn)) return 'project'
-    if (turnsWith(personId) > most) return 'turns'
-    return hasRoom(personId, restOf(turn), period, periods, commitments) ? 'next-to' : 'full'
+    if (isOff(personId, turn)) {
+      return 'off'
+    }
+    if (isElsewhere(personId, turn)) {
+      return 'other-team'
+    }
+    if (isListed(avoided, personId, turn)) {
+      return 'project'
+    }
+    if (turnsWith(personId) > most) {
+      return 'turns'
+    }
+    return hasRoom(personId, restOf(turn), period, around) ? 'next-to' : 'full'
   }
   /** Projects of theirs that go on during a turn, and would not if they had it. */
   const pausedBy = (personId: string, turn: Turn): PlannedProject[] => {
@@ -199,8 +219,8 @@ export const suggestTurns = (
       .filter(({ planned, from, to }) => {
         const { personIds } = planned.plan
         const own = planned.period ?? period
-        const wasPaused = pausedOn(planned, personIds, own, periods, commitments)
-        const isPaused = pausedOn(planned, personIds, own, after, commitments)
+        const wasPaused = pausedOn(planned, personIds, own, around)
+        const isPaused = pausedOn(planned, personIds, own, { periods: after, commitments })
         return daysOf(restOf(turn)).some(
           (day) =>
             isWorkday(day) && isWithin(day, { from, to }) && isPaused(day) && !wasPaused(day),
@@ -210,7 +230,9 @@ export const suggestTurns = (
   }
   const passOver = (personId: string, turn: Turn, most: number): PassedOver => {
     const reason = reasonAgainst(personId, turn, most)
-    if (reason === 'full') return { personId, reason, projects: pausedBy(personId, turn) }
+    if (reason === 'full') {
+      return { personId, reason, projects: pausedBy(personId, turn) }
+    }
     const needed = avoided.filter((one) => reason === 'project' && isListed([one], personId, turn))
     return { personId, reason, projects: needed.map(({ planned }) => planned) }
   }
@@ -229,10 +251,18 @@ export const suggestTurns = (
   }
 
   const pick = (turn: Turn): Member | undefined => {
-    const scoreOf = ({ personId }: Member) => ({
+    /** What decides who gets a turn, from top to bottom. The lowest gets it. */
+    type Score = {
+      avoided: number
+      turns: number
+      full: number
+      near: number
+      lastOn: Day
+    }
+    const scoreOf = ({ personId }: Member): Score => ({
       avoided: isListed(avoided, personId, turn) ? 1 : 0,
       turns: turnsWith(personId),
-      full: hasRoom(personId, restOf(turn), period, periods, commitments) ? 0 : 1,
+      full: hasRoom(personId, restOf(turn), period, around) ? 0 : 1,
       near: turnsOf(personId, withOthers()).some(
         ({ from, to }) => addDays(to, 1) === turn.from || addDays(turn.to, 1) === from,
       )
@@ -252,41 +282,49 @@ export const suggestTurns = (
       )
       .map((member) => ({ member, score: scoreOf(member) }))
       .toSorted(
-        (a, b) =>
-          a.score.avoided - b.score.avoided ||
-          a.score.turns - b.score.turns ||
-          a.score.full - b.score.full ||
-          a.score.near - b.score.near ||
-          a.score.lastOn.localeCompare(b.score.lastOn),
+        byFirstDifference(
+          (one, other) => one.score.avoided - other.score.avoided,
+          (one, other) => one.score.turns - other.score.turns,
+          (one, other) => one.score.full - other.score.full,
+          (one, other) => one.score.near - other.score.near,
+          (one, other) => one.score.lastOn.localeCompare(other.score.lastOn),
+        ),
       )[0]?.member
   }
 
-  const isOnTeam = (id: string) => period.team.members.some(({ personId }) => personId === id)
-  for (const open of turns.filter(({ to }) => to >= today)) {
+  const isOnTeam = (id: string): boolean =>
+    period.team.members.some(({ personId }) => personId === id)
+  for (const open of turns) {
+    if (open.to < today) {
+      continue
+    }
     const { personIds: before } = open
-    let turn = { ...open, personIds: before.filter(isOnTeam) }
+    let turn = { ...open, personIds: before.filter((id) => isOnTeam(id)) }
     while (turn.personIds.length < period.team.supportPeople) {
       const next = pick(turn)
-      if (!next) break
+      if (!next) {
+        break
+      }
       const filled = { ...turn, personIds: [...turn.personIds, next.personId] }
       turns = turns.map((one) => (one.from === filled.from ? filled : one))
       turn = filled
     }
     const missing = Math.max(period.team.supportPeople - turn.personIds.length, 0)
-    if (turn.personIds.join() !== before.join() || missing > 0) {
-      const rest = period.team.members.filter(
-        ({ personId, takesTurns }) => takesTurns && !turn.personIds.includes(personId),
-      )
-      const again = turn.personIds
-        .filter((personId) => rest.length > 0 && !before.includes(personId))
-        .map((personId) => ({ personId, inARow: inARow(personId, turn) }))
-        .filter((one) => one.inARow > 1)
-      // This turn did not count yet when they were compared.
-      const most = Math.max(...again.map(({ personId }) => turnsWith(personId) - 1))
-      const passedOver =
-        again.length === 0 ? [] : rest.map(({ personId }) => passOver(personId, turn, most))
-      suggestions.push({ turn, before, missing, again, passedOver })
+    if (missing === 0 && turn.personIds.join(',') === before.join(',')) {
+      continue
     }
+    const rest = period.team.members.filter(
+      ({ personId, takesTurns }) => takesTurns && !turn.personIds.includes(personId),
+    )
+    const again = turn.personIds
+      .filter((personId) => rest.length > 0 && !before.includes(personId))
+      .map((personId) => ({ personId, inARow: inARow(personId, turn) }))
+      .filter((one) => one.inARow > 1)
+    // This turn did not count yet when they were compared.
+    const most = Math.max(...again.map(({ personId }) => turnsWith(personId) - 1))
+    const passedOver =
+      again.length === 0 ? [] : rest.map(({ personId }) => passOver(personId, turn, most))
+    suggestions.push({ turn, before, missing, again, passedOver })
   }
   return suggestions
 }
