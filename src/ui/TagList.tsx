@@ -16,12 +16,11 @@ import {
 import { type Person, plain, type Team } from '../core/model.ts'
 import { isNormalizedError, noThrow } from '../noThrow.ts'
 import { canTag, TAG } from './formatting.ts'
+import { keepNear, placeInSight } from './listPlace.ts'
 import { peopleCount, teamFirst } from './parts.tsx'
 import { elementWithId } from './route.ts'
 import type { Workspace } from './useWorkspace.ts'
 
-/** A longer list is quicker to narrow down than to read. */
-const MAX_SHOWN = 8
 /** Someone who types does not need an answer to every letter. */
 const PAUSE_MS = 200
 
@@ -113,7 +112,7 @@ export const TagList = ({
   const closedRef = useRef<number | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   /** The `@` that has the list above it. */
-  const aboveRef = useRef<number | null>(null)
+  const sideRef = useRef({ from: -1, isAbove: false })
 
   useEffect(() => {
     const follow = ({ transaction }: { transaction: Transaction }): void => {
@@ -176,7 +175,7 @@ export const TagList = ({
   const shown = [
     ...taggable.filter((one) => isMatch(one, text)),
     ...taggable.filter((one) => !isMatch(one, text) && isFound(one)),
-  ].slice(0, MAX_SHOWN)
+  ]
   const count = shown.length
   const isShown = count > 0
   const idOf = (one: Person): string => `${id}-${one.id}`
@@ -217,7 +216,13 @@ export const TagList = ({
       }
       const step = { ArrowUp: -1, ArrowDown: 1 }[key]
       const chosen = key === 'Enter' || key === 'Tab' ? shown[active] : undefined
-      if (step !== undefined) {
+      const inSight =
+        (step !== undefined || chosen) && listRef.current
+          ? placeInSight(listRef.current, active)
+          : null
+      if (inSight !== null) {
+        setActive(inSight)
+      } else if (step !== undefined) {
         setActive((active + step + count) % count)
       } else if (chosen) {
         choose(chosen)
@@ -244,42 +249,17 @@ export const TagList = ({
     if (!typed || !list) {
       return
     }
-    const place = (): void => {
-      const { left, top, bottom } = editor.view.coordsAtPos(typed.from)
-      // The keyboard of a phone covers a part of the window.
-      const { offsetTop, height } = window.visualViewport ?? {
-        offsetTop: 0,
-        height: window.innerHeight,
-      }
-      const above = top - offsetTop
-      const below = offsetTop + height - bottom
-      list.style.maxHeight = ''
-      const needed = list.offsetHeight + 8
-      // It stays on its side when it gets shorter, and leaves it only for more room.
-      const isAbove =
-        aboveRef.current === typed.from
-          ? above >= Math.min(needed, below)
-          : below < Math.min(needed, above)
-      aboveRef.current = isAbove ? typed.from : null
-      list.style.maxHeight = `${Math.min(list.offsetHeight, (isAbove ? above : below) - 8)}px`
-      const most = document.documentElement.clientWidth - list.offsetWidth - 8
-      list.style.left = `${Math.max(8, Math.min(left, most))}px`
-      list.style.top = `${isAbove ? top - list.offsetHeight - 4 : bottom + 4}px`
+    if (sideRef.current.from !== typed.from) {
+      sideRef.current = { from: typed.from, isAbove: false }
     }
-    place()
-    const follow = ({ target }: Event): void => {
-      // Its own scrolling moves nothing.
-      if (target !== list) {
-        place()
-      }
-    }
-    window.addEventListener('scroll', follow, { capture: true })
-    window.visualViewport?.addEventListener('resize', place)
-    return () => {
-      window.removeEventListener('scroll', follow, { capture: true })
-      window.visualViewport?.removeEventListener('resize', place)
-    }
+    return keepNear(list, () => editor.view.coordsAtPos(typed.from), sideRef.current)
   }, [editor, typed, count])
+  useLayoutEffect(() => {
+    // The first one is active again, so that has to be in sight.
+    if (listRef.current) {
+      listRef.current.scrollTop = 0
+    }
+  }, [text])
   useEffect(() => {
     if (activeId === undefined) {
       return

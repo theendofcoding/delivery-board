@@ -1121,14 +1121,7 @@ ol .time-row .what {
   gap: 4px;
   max-width: 460px;
 }
-.find {
-  position: relative;
-}
 .found {
-  position: absolute;
-  z-index: 10;
-  inset-inline: 0;
-  top: calc(100% + 4px);
   max-height: 380px;
   overflow: auto;
   border: 1px solid var(--line);
@@ -1137,7 +1130,14 @@ ol .time-row .what {
   box-shadow: 0 8px 24px rgb(2 12 16 / 25%);
 }
 .found > p {
+  position: sticky;
+  z-index: 1;
+  top: 0;
   padding: 10px 14px;
+  background: var(--card);
+  /* Over the line of the first one below it. */
+  box-shadow: 0 1px var(--line);
+  overflow-wrap: anywhere;
   color: var(--soft);
   font-size: 14px;
 }
@@ -1154,14 +1154,29 @@ ol .time-row .what {
   background: none;
   text-align: start;
 }
-.tag-list {
-  position: fixed;
+/* This text covers the first lines. */
+.found:has(> p) {
+  scroll-padding-top: 42px;
+}
+.found[popover] {
   inset: auto;
-  width: min(280px, calc(100vw - 16px));
-  max-height: 264px;
   margin: 0;
   padding: 0;
   color: inherit;
+  overscroll-behavior: contain;
+}
+/* In sight at all times, where a browser allows that: a Mac hides it until someone scrolls. */
+.found[popover]::-webkit-scrollbar {
+  width: 12px;
+}
+.found[popover]::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background: var(--soft) content-box;
+}
+.tag-list {
+  width: min(280px, calc(100vw - 16px));
+  max-height: 264px;
 }
 .tag-list button:first-child {
   border-top: 0;
@@ -1265,6 +1280,9 @@ button:is(.tag, .author):hover {
   grid-column: 1 / -1;
   overflow-wrap: anywhere;
   font-weight: 400;
+}
+.found button > b {
+  font-weight: 600;
 }
 .found button .note {
   grid-area: 1 / 2;
@@ -1614,38 +1632,79 @@ form.inline .field {
   width: 270px;
   outline: none;
 }
-/* What a project waits for, and what waits for it. */
-.waits {
-  display: grid;
-  gap: 8px;
+/* What blocks an issue or a project, what it blocks, and what it relates to. */
+.relations {
+  container-type: inline-size;
 }
-.waits > b,
-.waits ul {
-  font-size: 14px;
-}
-.waits .choices {
-  width: 100%;
-}
-.waits .choices > .found {
-  width: 100%;
-}
-.waits ul {
-  display: grid;
-  gap: 6px;
-  margin: 0;
+.relations ul {
+  margin: 2px 0 0;
   padding: 0;
   list-style: none;
 }
-.waits li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
+.relations li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-block: 4px;
+  border-top: 1px solid var(--line);
 }
-.waits li a {
+.relations li a {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
   overflow-wrap: anywhere;
 }
-.waits li small {
-  flex: none;
+.relations li a:hover {
+  color: var(--teal);
+  text-decoration: underline;
+}
+.relations li small {
+  grid-area: 2 / 1;
+}
+.relations li button {
+  grid-area: 1 / 2 / span 2;
+  width: 44px;
+  margin-inline-end: -14px;
+  padding: 0;
+  color: var(--soft);
+}
+.relations li button:hover {
+  color: var(--ink);
+}
+.relations li .icon {
+  width: 16px;
+}
+.new-relation {
+  display: grid;
+  gap: 4px 12px;
+  /* Its heading, with the button to cancel, stays in sight above it, and its list has room below. */
+  scroll-margin-block: 56px 250px;
+}
+.new-relation .hint {
+  margin-bottom: 8px;
+}
+.new-relation .finder {
+  margin: 0;
+  max-width: none;
+}
+@container (min-width: 460px) {
+  .relations li {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    column-gap: 16px;
+  }
+  .relations li :is(small, button) {
+    grid-area: auto;
+  }
+  .new-relation {
+    grid-template-columns: 170px minmax(0, 1fr);
+  }
+  .new-relation .finder {
+    grid-area: 1 / 2;
+  }
+  .new-relation .hint {
+    grid-area: 2 / 1 / auto / -1;
+    margin: 0;
+  }
 }
 .whose .choices {
   width: 220px;
@@ -1670,7 +1729,8 @@ form.inline .field {
   flex: none;
 }
 .choices > .found {
-  inset-inline: 0 auto;
+  position: absolute;
+  inset: calc(100% + 4px) auto auto 0;
   z-index: 10;
   width: max-content;
   min-width: 100%;

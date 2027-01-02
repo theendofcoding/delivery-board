@@ -132,15 +132,58 @@ it('finds people in the tracker by name or username, and adds them one after the
   })
 })
 
+it('says that it offers only a part of very many people who have work', async () => {
+  const load = services.tracker.load
+  services.tracker.load = async () => {
+    const all = await load()
+    const added = Array.from({ length: 120 }, (_, index) => ({
+      person: { id: `many-${index}`, name: `Person ${index}`, handle: null },
+      issue: { id: `issue-${index}`, assigneeId: `many-${index}` },
+    }))
+    return {
+      ...all,
+      people: [...all.people, ...added.map(({ person }) => person)],
+      issues: all.issues.flatMap((one, index) =>
+        index === 0 ? [one, ...added.map(({ issue }) => ({ ...one, ...issue }))] : one,
+      ),
+    }
+  }
+  const user = await open('#team', 'Core team')
+  await user.click(screen.getByLabelText('Add someone'))
+  screen.getByText('First 100 people. Type to search.')
+  expect(within(screen.getByRole('listbox')).getAllByRole('option')).toHaveLength(100)
+})
+
 it('offers people who have work, and says so when it finds nobody or cannot search', async () => {
   const user = await open('#team', 'Core team')
   const field = screen.getByLabelText('Add someone')
   await user.click(field)
-  screen.getByText('Already have work in your tracker')
+  screen.getByText('3 people with work, not on the team yet')
   const list = within(screen.getByRole('listbox', { name: 'People' }))
   expect(
     list.getAllByRole('option').map((one) => one.querySelector('b')?.textContent),
   ).toStrictEqual(['Jonas Berg', 'Sara Haddad', 'Mina Park'])
+  const people = Array.from({ length: 130 }, (_, index) => ({
+    id: `many-${index}`,
+    name: `Person ${index}`,
+    handle: null,
+  }))
+  // Someone on the team already goes last, and is not one of the hundred here.
+  const onTeam = { id: 'person-0', name: 'Priya Nair', handle: null }
+  // Each repository gives a hundred at most, so nobody knows how many there are.
+  for (const [letter, found] of [
+    ['p', [onTeam, ...people]],
+    ['e', people.slice(0, 100)],
+  ] as const) {
+    vi.spyOn(services.tracker, 'findPeople').mockResolvedValueOnce([...found])
+    await user.clear(field)
+    await user.type(field, letter)
+    await screen.findByText('First 100 people. Keep typing.')
+    expect(list.queryByRole('option', { name: /Priya Nair/u })).toBeNull()
+    expect(list.getAllByRole('option')).toHaveLength(100)
+  }
+
+  await user.clear(field)
   await user.type(field, 'zzz')
   await screen.findByText(
     'No one with access to your repositories matches “zzz”. A repository admin can let them in.',
