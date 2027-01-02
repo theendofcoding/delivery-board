@@ -1,4 +1,4 @@
-/** What blocks an issue or a project, what it blocks, and what it relates to. */
+/** What an issue or a project has to do with others, such as what blocks it, or its original. */
 import { type ReactElement, useEffect, useRef, useState } from 'react'
 import { type Day, formatDay } from '../core/day.ts'
 import {
@@ -11,6 +11,7 @@ import {
 import { byPriority } from '../core/planning.ts'
 import {
   canRelate,
+  isAboutWaiting,
   isRelated,
   matchesOf,
   type Relation,
@@ -23,12 +24,15 @@ import { Finder } from './Finder.tsx'
 import { Icon } from './Icon.tsx'
 import { endDayText, Field, plural, SUPPORT, tabFor, waitText } from './parts.tsx'
 import { focusSoon, issueHref, projectHref } from './route.ts'
+import { reload } from './Texts.tsx'
 import type { Workspace } from './useWorkspace.ts'
 
 const LABELS: Record<Relation, string> = {
   'blocked-by': 'Blocked by',
   blocks: 'Blocks',
   'relates-to': 'Relates to',
+  'duplicate-of': 'Duplicate of',
+  'duplicated-by': 'Duplicated by',
 }
 /** What each one does, for who chooses. */
 const HINTS: Record<'issue' | 'project', Record<Relation, string>> = {
@@ -36,11 +40,15 @@ const HINTS: Record<'issue' | 'project', Record<Relation, string>> = {
     'blocked-by': 'This issue cannot go on before the other one is done.',
     blocks: 'The other issue cannot go on before this one is done.',
     'relates-to': 'Only a link between the two.',
+    'duplicate-of': 'This issue asks for the same work as the other one.',
+    'duplicated-by': 'The other issue asks for the same work as this one.',
   },
   project: {
     'blocked-by': 'This project should start after the other one ends.',
     blocks: 'The other project should start after this one ends.',
     'relates-to': 'Only a link between the two. The plan does not change.',
+    'duplicate-of': 'This project is the same work as the other one.',
+    'duplicated-by': 'The other project is the same work as this one.',
   },
 }
 /** What a message says about the first one, now and no longer. */
@@ -48,6 +56,18 @@ const VERBS: Record<Relation, [now: string, before: string]> = {
   'blocked-by': ['is now blocked by', 'is no longer blocked by'],
   blocks: ['now blocks', 'no longer blocks'],
   'relates-to': ['now relates to', 'no longer relates to'],
+  'duplicate-of': ['is now a duplicate of', 'is no longer a duplicate of'],
+  'duplicated-by': ['is now duplicated by', 'is no longer duplicated by'],
+}
+
+const WAITING = 'are there already, are finished, or would make the two wait for each other'
+/** Which ones someone cannot choose. */
+const LEFT_OUT: Record<Relation, string> = {
+  'blocked-by': WAITING,
+  blocks: WAITING,
+  'relates-to': 'are there already',
+  'duplicate-of': 'are a duplicate of this one',
+  'duplicated-by': 'are a duplicate already, or the original of this one',
 }
 
 /** Something that is here, and can be at either end. */
@@ -106,7 +126,7 @@ const stateText = (item: Item, relation: Relation, workspace: Workspace): string
 
 /** What the dates of the two projects say about it, when one blocks the other. */
 const problemText = ({ one, other, relation }: Link, workspace: Workspace): string => {
-  if (relation === 'relates-to' || one.isIssue || other.isIssue) {
+  if (!isAboutWaiting(relation) || one.isIssue || other.isIssue) {
     return ''
   }
   const [blocked, by] = relation === 'blocked-by' ? [one, other] : [other, one]
@@ -128,6 +148,16 @@ const problemText = ({ one, other, relation }: Link, workspace: Workspace): stri
   return ` ${who} ${waitText(wait, workspace.today, that)}.`
 }
 
+/** A comment in the tracker says it, and that can be on screen too. */
+const setOriginal = async (
+  { tracker }: Workspace,
+  id: string,
+  otherId: string | null,
+): Promise<void> => {
+  await tracker.setDuplicateOf(id, otherId)
+  void reload()
+}
+
 const save = (link: Link, isNow: boolean, workspace: Workspace): void => {
   const { one, other, relation } = link
   const { tracker, run } = workspace
@@ -142,14 +172,24 @@ const save = (link: Link, isNow: boolean, workspace: Workspace): void => {
       case 'relates-to': {
         return tracker.setRelated(one.id, other.id, isOn)
       }
+      case 'duplicate-of': {
+        return setOriginal(workspace, one.id, isOn ? other.id : null)
+      }
+      case 'duplicated-by': {
+        return setOriginal(workspace, other.id, isOn ? one.id : null)
+      }
     }
   }
   /** Shows at once. The other end of a link follows once it is saved. */
   const expected = (isOn: boolean): { id: string } & Partial<Issue & Project> => {
-    const [at, id] = relation === 'blocks' ? [other, one.id] : [one, other.id]
+    const isFromOther = relation === 'blocks' || relation === 'duplicated-by'
+    const [at, id] = isFromOther ? [other, one.id] : [one, other.id]
+    if (isAboutWaiting(relation)) {
+      return { id: at.id, blockedByIds: withRelation(at.of.blockedByIds, id, isOn) }
+    }
     return relation === 'relates-to'
       ? { id: at.id, relatedIds: withRelation(at.of.relatedIds, id, isOn) }
-      : { id: at.id, blockedByIds: withRelation(at.of.blockedByIds, id, isOn) }
+      : { id: at.id, duplicateOfId: isOn ? id : null }
   }
   const [now, before] = VERBS[relation]
   const problem = isNow ? problemText(link, workspace) : ''
@@ -165,9 +205,11 @@ const save = (link: Link, isNow: boolean, workspace: Workspace): void => {
 const isOver = (item: Item): boolean =>
   item.isIssue ? currentStatus(item.of) === 'done' : item.of.finishedOn !== null
 
-/** What is over holds nothing up, and nothing can hold it up. */
-const relationsFor = (one: Item): readonly Relation[] =>
-  isOver(one) ? RELATIONS.filter((each) => each === 'relates-to') : RELATIONS
+/** What is over holds nothing up, and nothing can hold it up. And a duplicate has one original. */
+const relationsFor = (one: Item): Relation[] =>
+  RELATIONS.filter((each) =>
+    each === 'duplicate-of' ? one.of.duplicateOfId === null : !isOver(one) || !isAboutWaiting(each),
+  )
 
 const hrefOf = ({ id, isIssue }: Item): string => (isIssue ? issueHref(id) : projectHref(id))
 
@@ -194,7 +236,7 @@ const offeredFor = (one: Item, relation: Relation, workspace: Workspace): Item[]
       (each) =>
         each.isIssue === one.isIssue &&
         canRelate(one.of, each.of, relation, byId) &&
-        (relation === 'relates-to' || !isOver(each)),
+        (!isAboutWaiting(relation) || !isOver(each)),
     )
     .toSorted(byFirstDifference((first, second) => place(first) - place(second), byNewest))
 }
@@ -245,7 +287,11 @@ const AddRelation = ({
           ))}
         </select>
       </Field>
-      <small className="hint">{HINTS[what][relation]}</small>
+      <small className="hint">
+        {HINTS[what][relation]}
+        {relation.startsWith('duplicate') &&
+          ` ${workspace.tracker.name} gets a comment that says so.`}
+      </small>
       {offered.length === 0 ? (
         <p>There is no other {what} to choose.</p>
       ) : (
@@ -273,7 +319,7 @@ const AddRelation = ({
           })}
           countText={(count) => plural(count, what)}
           nobodyText={(text) =>
-            `No ${what} to choose matches “${text}”. The list has only ${what}s in this tool, without those that ${relation === 'relates-to' ? 'are there already' : 'are there already, are finished, or would make the two wait for each other'}.`
+            `No ${what} to choose matches “${text}”. The list has only ${what}s in this tool, without those that ${LEFT_OUT[relation]}.`
           }
           onAdd={(other) => {
             save({ one, other, relation }, true, workspace)
@@ -302,11 +348,27 @@ export const Relations = ({
   const known = new Set(items.map(({ id }) => id))
   const unknown = new Set([...of.blockedByIds, ...of.relatedIds].filter((id) => !known.has(id)))
     .size
+  const isOriginalGone = of.duplicateOfId !== null && !known.has(of.duplicateOfId)
   const shown = RELATIONS.map((relation) => ({
     relation,
     others: items.filter((each) => isRelated(of, each.of, relation)),
   })).filter(({ others }) => others.length > 0)
-  const more = shown.length > 0 ? ' more' : ''
+  const more = isOriginalGone || shown.length > 0 ? ' more' : ''
+  const removeButton = (name: string, relation: Relation, remove: () => void): ReactElement => (
+    <button
+      type="button"
+      className="quiet"
+      aria-label={`Remove ${name} from “${LABELS[relation]}”`}
+      title="Remove"
+      onClick={() => {
+        remove()
+        // With the form open, that button is the one that closes it.
+        focusSoon(isAdding ? fieldOf(one) : () => buttonRef.current)
+      }}
+    >
+      <Icon lines="M6 6l12 12M18 6 6 18" />
+    </button>
+  )
   return (
     <section className="texts relations">
       <div className="issue-heading">
@@ -346,24 +408,32 @@ export const Relations = ({
                   {other.isIssue && `${other.of.key} · `}
                   {stateText(other, relation, workspace)}
                 </small>
-                <button
-                  type="button"
-                  className="quiet"
-                  aria-label={`Remove “${other.of.title}” from “${LABELS[relation]}”`}
-                  title="Remove"
-                  onClick={() => {
-                    save({ one, other, relation }, false, workspace)
-                    // With the form open, that button is the one that closes it.
-                    focusSoon(isAdding ? fieldOf(one) : () => buttonRef.current)
-                  }}
-                >
-                  <Icon lines="M6 6l12 12M18 6 6 18" />
-                </button>
+                {removeButton(`“${other.of.title}”`, relation, () => {
+                  save({ one, other, relation }, false, workspace)
+                })}
               </li>
             ))}
           </ul>
         </div>
       ))}
+      {/* Only this tool has it, so nobody can remove it in the tracker. */}
+      {isOriginalGone && (
+        <div role="group" aria-label={LABELS['duplicate-of']}>
+          <small>{LABELS['duplicate-of']}</small>
+          <ul>
+            <li>
+              <span>The original</span>
+              <small>Not in this tool anymore</small>
+              {removeButton('the original', 'duplicate-of', () => {
+                void workspace.run(async () => setOriginal(workspace, of.id, null), {
+                  notice: { text: `“${of.title}” is no longer a duplicate.` },
+                  expected: { id: of.id, duplicateOfId: null },
+                })
+              })}
+            </li>
+          </ul>
+        </div>
+      )}
       {unknown > 0 && (
         <small>
           {unknown === 1 ? `One${more} is` : `${unknown}${more} are`} not in this tool.

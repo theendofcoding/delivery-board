@@ -18,6 +18,7 @@ const issue = (id: string, fields: Partial<Issue> = {}): Issue => ({
   statusChanges: [],
   blockedByIds: [],
   relatedIds: [],
+  duplicateOfId: null,
   ...fields,
 })
 const team = (id: string, supportPeople: number, ...personIds: string[]): Team => ({

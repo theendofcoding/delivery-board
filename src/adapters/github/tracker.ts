@@ -41,6 +41,13 @@ export type ProjectDates = Record<
 >
 
 /**
+ * By the id of a duplicate: the original, and the comment in GitHub that says so. GitHub only knows the
+ * original of a duplicate that is closed. `originalId` is what GitHub calls it, because it can be one
+ * that this tool does not read anymore.
+ */
+export type Duplicates = Record<string, { of: string; originalId: string; commentId: string }>
+
+/**
  * Asks GitHub something. Rejects when GitHub refuses. Only a repository that is gone, or closed to
  * this person, is `null` in the answer.
  */
@@ -164,8 +171,8 @@ const CREATE = `mutation Create($input: CreateIssueInput!) {
 const UPDATE = `mutation Update($input: UpdateIssueInput!) {
   updateIssue(input: $input) { issue { ${ISSUE} } }
 }`
-const CANCEL = `mutation Cancel($id: ID!) {
-  closeIssue(input: { issueId: $id, stateReason: NOT_PLANNED }) { issue { ${ISSUE} } }
+const CANCEL = `mutation Cancel($input: CloseIssueInput!) {
+  closeIssue(input: $input) { issue { ${ISSUE} } }
 }`
 const BLOCK = `mutation Block($id: ID!, $by: ID!) {
   changed: addBlockedBy(input: { issueId: $id, blockingIssueId: $by }) { issue { ${ISSUE} } }
@@ -232,10 +239,17 @@ const COMMENTS = `query Comments(
   }
 }`
 const COMMENT = `mutation Comment($input: AddCommentInput!) {
-  addComment(input: $input) { clientMutationId }
+  addComment(input: $input) { commentEdge { node { id } } }
 }`
 const EDIT_COMMENT = `mutation EditComment($input: UpdateIssueCommentInput!) {
   updateIssueComment(input: $input) { clientMutationId }
+}`
+
+const DELETE_COMMENT = `mutation DeleteComment($id: ID!) {
+  deleteIssueComment(input: { id: $id }) { clientMutationId }
+}`
+const UNMARK = `mutation Unmark($id: ID!, $of: ID!) {
+  unmarkIssueAsDuplicate(input: { duplicateId: $id, canonicalId: $of }) { clientMutationId }
 }`
 
 type PlanningStatus = { id: string; name: string; category: { name: string } }
@@ -261,9 +275,10 @@ const idsOf = ({ nodes }: GithubIssue['blockedBy']): string[] =>
 const relationsOf = ({
   blockedBy,
   relatesTo,
-}: GithubIssue): Pick<Issue, 'blockedByIds' | 'relatedIds'> => ({
+}: GithubIssue): Pick<Issue, 'blockedByIds' | 'relatedIds' | 'duplicateOfId'> => ({
   blockedByIds: idsOf(blockedBy),
   relatedIds: idsOf(relatesTo),
+  duplicateOfId: null,
 })
 
 const statusOf = (issue: GithubIssue): Status => {
@@ -385,6 +400,7 @@ export const createGithubTracker = ({
   repos: savedRepos,
   history: savedHistory,
   dates: savedDates,
+  duplicates: savedDuplicates,
   now = () => new Date(),
 }: {
   send: Send
@@ -393,6 +409,7 @@ export const createGithubTracker = ({
   repos: { load: () => Promise<Repository[]> }
   history: Saved<History>
   dates: Saved<ProjectDates>
+  duplicates: Saved<Duplicates>
   now?: () => Date
 }): Tracker => {
   type Setup = {
@@ -817,6 +834,12 @@ export const createGithubTracker = ({
     isFresh = true
   }
 
+  /** Right after it has loaded them, because someone else can have saved one in the meantime. */
+  const saveDuplicate = async (id: string, next: Duplicates[string] | null): Promise<void> => {
+    const others = Object.entries(await savedDuplicates.load()).filter(([key]) => key !== id)
+    await savedDuplicates.save(Object.fromEntries(next ? [...others, [id, next]] : others))
+  }
+
   const saveWithImages = async (
     issue: GithubIssue,
     part: 'comment' | 'description',
@@ -889,7 +912,15 @@ export const createGithubTracker = ({
         return !isOfProject && isSupport(issue) ? { issue, projectId: null } : []
       })
       const all = [...projects, ...work.map(({ issue }) => issue)]
-      const [history, dates] = await Promise.all([recordHistory(all), savedDates.load()])
+      const [history, dates, duplicates] = await Promise.all([
+        recordHistory(all),
+        savedDates.load(),
+        savedDuplicates.load(),
+      ])
+      const withOriginal = <One extends Issue | Project>(one: One): One => ({
+        ...one,
+        duplicateOfId: duplicates[one.id]?.of ?? null,
+      })
       for (const issue of all) {
         const assignee = assigneeOf(issue)
         if (assignee !== null) {
@@ -899,9 +930,11 @@ export const createGithubTracker = ({
       const met = meet(all.flatMap(({ assignees: { nodes } }) => nodes))
       const keyOf = getKeyOf()
       return {
-        projects: projects.map((project) => projectFrom(project, keyOf(project), dates, history)),
+        projects: projects.map((project) =>
+          withOriginal(projectFrom(project, keyOf(project), dates, history)),
+        ),
         issues: work.map(({ issue, projectId }) =>
-          issueFrom(issue, keyOf(issue), projectId, history),
+          withOriginal(issueFrom(issue, keyOf(issue), projectId, history)),
         ),
         people: [...new Map(met.map((person) => [person.id, person])).values()],
         sources,
@@ -1051,10 +1084,50 @@ export const createGithubTracker = ({
         keep(changed.relatedIssue)
       }
     },
+    setDuplicateOf: async (id, otherId) => {
+      const issue = githubIssueWith(id)
+      const duplicates = await savedDuplicates.load()
+      const known = duplicates[id]
+      if ((known?.of ?? null) === otherId) {
+        return
+      }
+      if (known) {
+        await send(DELETE_COMMENT, { id: known.commentId })
+        // The comment can have marked the issue, and that stays without it. When it has not, GitHub
+        // has nothing to take back, and nobody has to know.
+        const unmarked = await noThrow(async () =>
+          send(UNMARK, { id: issue.id, of: known.originalId }),
+        )
+        if (isNormalizedError(unmarked)) {
+          console.error(unmarked.cause)
+        }
+        await saveDuplicate(id, null)
+      }
+      if (otherId === null) {
+        return
+      }
+      const { id: originalId, number, repository } = githubIssueWith(otherId)
+      const isSameRepository = repository.databaseId === issue.repository.databaseId
+      const key = `${isSameRepository ? '' : repository.nameWithOwner}#${number}`
+      const { addComment } = await send<{ addComment: { commentEdge: { node: { id: string } } } }>(
+        COMMENT,
+        // GitHub reads this sentence too, and can mark the issue.
+        { input: { subjectId: issue.id, body: `Duplicate of ${key}` } },
+      )
+      const commentId = addComment.commentEdge.node.id
+      await saveDuplicate(id, { of: otherId, originalId, commentId })
+    },
     cancel: async (id) => {
       const issue = githubIssueWith(id)
+      const duplicates = await savedDuplicates.load()
+      const known = duplicates[id]
       const { closeIssue } = await send<{ closeIssue: { issue: GithubIssue } }>(CANCEL, {
-        id: issue.id,
+        input: {
+          issueId: issue.id,
+          ...(known
+            ? { stateReason: 'DUPLICATE', duplicateIssueId: known.originalId }
+            : { stateReason: 'NOT_PLANNED' }),
+        },
       })
       if (issue.status) {
         canceled.set(id, issue.status.id)
@@ -1075,6 +1148,11 @@ export const createGithubTracker = ({
       })
       for (const [key, { blockedBy, relatesTo, ...one }] of copy) {
         copy.set(key, { ...one, blockedBy: without(blockedBy), relatesTo: without(relatesTo) })
+      }
+      const duplicates = Object.entries(await savedDuplicates.load())
+      const left = duplicates.filter(([key, { of }]) => key !== id && of !== id)
+      if (left.length < duplicates.length) {
+        await savedDuplicates.save(Object.fromEntries(left))
       }
       isFresh = true
     },

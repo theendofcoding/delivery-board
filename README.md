@@ -54,7 +54,7 @@ You need the [`gh`](https://cli.github.com) program, version 2.99 or later, sign
 
 Give the label `project` to an issue, and it is a project here. Its sub-issues are its issues, and they can be in other repositories. Give the label `support` to an issue without a project, and it is in the support row of the board: for the team of who has it, or for every team with a support rotation while nobody does. [SPEC.md](SPEC.md#github) says how the rest fits, and what GitHub does not know. Only people with access to one of the repositories can be added to your team.
 
-What you change here changes your issues. The plan stays on your computer, in the folder `.data`, which git ignores. The history of statuses and of the plan is there too, so keep that folder. To share one plan, see [the next section](#share-it-with-a-team).
+What you change here changes your issues. The plan stays on your computer, in the folder `.data`, which git ignores. The history of statuses and of the plan is there too, and which issues are duplicates, so keep that folder. To share one plan, see [the next section](#share-it-with-a-team).
 
 `gh` signs every question, so this tool never reads your password or token. It works with your whole GitHub access, so only use it with code you trust.
 

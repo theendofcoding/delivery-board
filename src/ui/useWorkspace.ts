@@ -167,6 +167,7 @@ const watchTracker = (tracker: Tracker, sources: SourceStore): TrackerWatch => {
     setProject: change(async (...args) => tracker.setProject(...args)),
     setBlockedBy: change(async (...args) => tracker.setBlockedBy(...args)),
     setRelated: change(async (...args) => tracker.setRelated(...args)),
+    setDuplicateOf: change(async (...args) => tracker.setDuplicateOf(...args)),
     cancel: change(async (...args) => tracker.cancel(...args)),
     restore: change(async (...args) => tracker.restore(...args)),
     remove: change(async (...args) => tracker.remove(...args)),

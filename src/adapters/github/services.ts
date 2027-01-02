@@ -22,11 +22,13 @@ const PLACES = new Set<unknown>(['repository', 'viewer', 'nodes'])
 const LINKS = new Set<unknown>(['blockedBy', 'relatesTo'])
 /**
  * A repository that is gone, or closed to this person, or an issue in one, such as one that blocks
- * another, or one that someone deleted a moment ago. The answer has `null` in its place.
+ * another, or one that someone deleted a moment ago. The answer has `null` in its place. A comment
+ * that is gone does not have to be deleted anymore.
  */
 const isLost = ({ type = '', path }: Problem): boolean =>
-  ['NOT_FOUND', 'FORBIDDEN'].includes(type) &&
-  (PLACES.has(path?.[0]) || path?.some((step) => LINKS.has(step)) === true)
+  (type === 'NOT_FOUND' && path?.[0] === 'deleteIssueComment') ||
+  (['NOT_FOUND', 'FORBIDDEN'].includes(type) &&
+    (PLACES.has(path?.[0]) || path?.some((step) => LINKS.has(step)) === true))
 
 const send: Send = async <Answer>(query: string, variables: Record<string, unknown>) => {
   const answer = trusted<{ data: Answer; errors?: Problem[]; message?: string }>(
@@ -87,6 +89,7 @@ export const createGithubServices = (): Services => {
       },
       history: savedFile('history', {}),
       dates: savedFile('dates', {}),
+      duplicates: savedFile('duplicates', {}),
     }),
     sources: createGithubSources(send, repos),
     planStore: createPlanStore({

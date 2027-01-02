@@ -49,7 +49,8 @@ const NOBODY_TAGGED: string[] = []
 const lastLoaded = new WeakMap<Workspace['tracker'], Map<string, Loaded>>()
 
 const openDetails = new Set<() => Promise<unknown>>()
-const reload = async (): Promise<void> => {
+/** For those that are on screen. */
+export const reload = async (): Promise<void> => {
   await Promise.all([...openDetails].map(async (load) => load()))
 }
 

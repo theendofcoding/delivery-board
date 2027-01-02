@@ -24,7 +24,7 @@ import type {
 type IssueFields = Pick<Issue, 'title' | 'description' | 'assigneeId'>
 export type ProjectFields = Omit<
   Project,
-  'id' | 'key' | 'url' | 'sourceId' | 'canDelete' | 'blockedByIds' | 'relatedIds'
+  'id' | 'key' | 'url' | 'sourceId' | 'canDelete' | 'blockedByIds' | 'relatedIds' | 'duplicateOfId'
 >
 
 /** A change that is not saved, for a reason that someone can do something about. Screens show it. */
@@ -103,8 +103,14 @@ export type Tracker = {
   /** The same for a link that both have. */
   setRelated: (id: string, otherId: string, isRelated: boolean) => Promise<void>
   /**
-   * A canceled one stays in the tracker, and this tool leaves it out. The issues of a canceled
-   * project do not change.
+   * Says of which other one this is a duplicate, or of none. It takes the place of the one from
+   * before, which can be one that is not here anymore. When the tracker has no such thing for what is
+   * still open, the adapter keeps it, and says it there in another way, such as a comment.
+   */
+  setDuplicateOf: (id: string, otherId: string | null) => Promise<void>
+  /**
+   * A canceled one stays in the tracker, and this tool leaves it out. One with a `duplicateOfId` ends
+   * there as a duplicate of that one. The issues of a canceled project do not change.
    */
   cancel: (id: string) => Promise<void>
   /** Takes back a `cancel`, with the status from before. */

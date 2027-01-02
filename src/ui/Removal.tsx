@@ -24,7 +24,7 @@ const leaving = async (leave: () => void): Promise<void> =>
 
 export const Removal = ({
   kind,
-  of: { id, title, canDelete },
+  of: { id, title, canDelete, duplicateOfId },
   isOver,
   issues = 0,
   effect,
@@ -101,6 +101,7 @@ export const Removal = ({
   }
 
   const own = plural(issues, 'issue')
+  const stays = `in ${tracker.name}${duplicateOfId === null ? '' : ' as a duplicate'}`
   const label = `More for this ${kind}`
   return (
     <>
@@ -121,13 +122,13 @@ export const Removal = ({
               void end(
                 'canceled',
                 async () => tracker.cancel(id),
-                `Canceled “${title}”. It stays in ${tracker.name}${issues > 0 ? `, with its ${own}` : ''}.`,
+                `Canceled “${title}”. It stays ${stays}${issues > 0 ? `, with its ${own}` : ''}.`,
                 async () => tracker.restore(id),
               )
             }
           >
             Cancel {kind}
-            <small>Leaves this tool, stays in {tracker.name}</small>
+            <small>Leaves this tool, stays {stays}</small>
           </button>
         )}
         {canDelete && (

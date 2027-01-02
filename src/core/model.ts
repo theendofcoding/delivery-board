@@ -96,6 +96,8 @@ export type Issue = {
   blockedByIds: string[]
   /** Only a link, for who reads it. Each side has the other one. There can be some that are not here. */
   relatedIds: string[]
+  /** The one that asks for the same work. It can be one that is not here. */
+  duplicateOfId: string | null
 }
 
 /** Lives in the tracker. Adapters leave out those that were canceled. */
@@ -125,6 +127,8 @@ export type Project = {
   blockedByIds: string[]
   /** As with an issue. */
   relatedIds: string[]
+  /** As with an issue. */
+  duplicateOfId: string | null
 }
 
 /** A person on a team. They stay on it from one period to the next. */

@@ -1799,7 +1799,7 @@ it('offers a support issue the others of support first', async () => {
   expect(parts).toStrictEqual([2, 2, 2, 3])
 })
 
-it('offers only a link for something that is over', async () => {
+it('offers only what blocks nothing for something that is over', async () => {
   const { issues } = await services.tracker.load()
   const title = 'Update the help page'
   const issue = issues.find((one) => one.title === title)
@@ -1809,7 +1809,55 @@ it('offers only a link for something that is over', async () => {
   const choice = within(screen.getByRole('combobox', { name: 'Relation' }))
   expect(choice.getAllByRole('option').map(({ textContent }) => textContent)).toStrictEqual([
     'Relates to',
+    'Duplicate of',
+    'Duplicated by',
   ])
+})
+
+it('says which issue is a duplicate, on both, and closes it as one', async () => {
+  const { issues } = await services.tracker.load()
+  const [one, other] = ['Update the help page', 'Suggest a spelling']
+  const idOf = (title: string): string => issues.find((each) => each.title === title)?.id ?? ''
+  const user = await open(issueHref(idOf(one)), one)
+  await relate(user, 'Duplicate of', other)
+  await screen.findByText(`“${one}” is now a duplicate of “${other}”.`)
+  expect(related('Duplicate of')).toStrictEqual([other])
+  // It has one original, so there is no second one to add.
+  await user.click(screen.getByRole('button', { name: 'Add relation' }))
+  const choice = within(screen.getByRole('combobox', { name: 'Relation' }))
+  expect(choice.queryByRole('option', { name: 'Duplicate of' })).toBeNull()
+  cleanup()
+  await open(issueHref(idOf(other)), other)
+  expect(related('Duplicated by')).toStrictEqual([one])
+  await user.click(screen.getByRole('button', { name: `Remove “${one}” from “Duplicated by”` }))
+  await screen.findByText(`“${other}” is no longer duplicated by “${one}”.`)
+  await user.click(screen.getByRole('button', { name: 'Undo', hidden: true }))
+  await waitFor(() => {
+    expect(related('Duplicated by')).toStrictEqual([one])
+  })
+  cleanup()
+  await open(issueHref(idOf(one)), one)
+  await user.click(screen.getByRole('button', { name: 'More for this issue' }))
+  await user.click(screen.getByRole('button', { name: /^Cancel issue/u, hidden: true }))
+  await screen.findByText(/^Canceled “Update the help page”\. It stays in GitHub as a duplicate\./u)
+})
+
+it('can remove an original that is canceled', async () => {
+  const { issues } = await services.tracker.load()
+  const [one, other] = ['Update the help page', 'Suggest a spelling']
+  const idOf = (title: string): string => issues.find((each) => each.title === title)?.id ?? ''
+  await services.tracker.setDuplicateOf(idOf(one), idOf(other))
+  await services.tracker.cancel(idOf(other))
+  const user = await open(issueHref(idOf(one)), one)
+  within(screen.getByRole('group', { name: 'Duplicate of' })).getByText('Not in this tool anymore')
+  await screen.findByText(/^Duplicate of /u)
+  await user.click(screen.getByRole('button', { name: 'Remove the original from “Duplicate of”' }))
+  await screen.findByText(`“${one}” is no longer a duplicate.`)
+  expect(screen.queryByRole('group', { name: 'Duplicate of' })).toBeNull()
+  // The comment that said so goes too.
+  await waitFor(() => {
+    expect(screen.queryByText(/^Duplicate of /u)).toBeNull()
+  })
 })
 
 it('says so when there is nothing to choose', async () => {
