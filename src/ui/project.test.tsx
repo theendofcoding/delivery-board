@@ -1685,7 +1685,7 @@ it('offers nothing that would make a circle, and nothing that is over', async ()
     const field = screen.getByRole('combobox', { name: 'Project' })
     await user.clear(field)
     await user.type(field, text)
-    await screen.findByText(new RegExp(String.raw`found$|“${text}”\.$`, 'u'), {
+    await screen.findByText(new RegExp(String.raw`found$|“${text}”\.( One that is|$)`, 'u'), {
       selector: '[role=status]',
     })
     return within(screen.getByRole('listbox')).queryAllByRole('option').length

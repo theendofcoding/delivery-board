@@ -17,13 +17,16 @@ const call = async (address: string, options?: RequestInit): Promise<unknown> =>
 }
 
 type Problem = { type?: string; path?: unknown[] }
+const LINKS = new Set<unknown>(['blockedBy', 'relatesTo'])
 /**
  * A repository that is gone, or closed to this person, or an issue in one, such as one that blocks
  * another. The answer has `null` in its place.
  */
 const isLost = ({ type = '', path }: Problem): boolean =>
   ['NOT_FOUND', 'FORBIDDEN'].includes(type) &&
-  (path?.[0] === 'repository' || path?.[0] === 'viewer' || path?.includes('blockedBy') === true)
+  (path?.[0] === 'repository' ||
+    path?.[0] === 'viewer' ||
+    path?.some((step) => LINKS.has(step)) === true)
 
 const send: Send = async <Answer>(query: string, variables: Record<string, unknown>) => {
   const answer = trusted<{ data: Answer; errors?: Problem[]; message?: string }>(

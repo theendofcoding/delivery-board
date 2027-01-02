@@ -194,14 +194,23 @@ const answer = (name: string, variables: Record<string, unknown>): unknown => {
     const withIssues = projects.map((one) => ({
       ...one,
       subIssues: {
-        nodes: github.filter(
-          ({ parent }) =>
-            parent?.number === one.number &&
-            parent.repository.databaseId === one.repository.databaseId,
-        ),
+        nodes: github
+          .filter(
+            ({ parent }) =>
+              parent?.number === one.number &&
+              parent.repository.databaseId === one.repository.databaseId,
+          )
+          .map((sub) => ({ ...sub, blockedBy: undefined, relatesTo: undefined })),
       },
     }))
     return page(repository, withIssues, variables.after)
+  }
+  if (name === 'Related') {
+    const ids = trusted<string[]>(variables.ids)
+    if (ids.length > 100) {
+      throw new Error('GitHub gives up to a hundred')
+    }
+    return { nodes: ids.map((id) => github.find((one) => one.id === id) ?? null) }
   }
   if (name === 'Changed') {
     const since = String(variables.since)
@@ -382,7 +391,8 @@ const causeOf = async (change: () => Promise<void>): Promise<unknown> => {
   const failure = await noThrow(change)
   return isNormalizedError(failure) ? failure.cause : undefined
 }
-const names = (): string[] => asked.map(({ name }) => name)
+/** Without the one that always follows the projects. */
+const names = (): string[] => asked.map(({ name }) => name).filter((name) => name !== 'Related')
 
 it('reads every page of projects, with their issues', async () => {
   github = [
@@ -1138,6 +1148,21 @@ it('links two issues on both sides, and takes it back from either one', async ()
   await tracker.setRelated('10-3', '10-2', false)
   expect(await related()).toStrictEqual([[], []])
   expect(names().filter((name) => name.endsWith('elate'))).toStrictEqual(['Relate', 'Unrelate'])
+})
+
+it('reads the relations of more issues than GitHub gives at once', async () => {
+  const numbers = Array.from({ length: 130 }, (_, index) => index + 3)
+  github = [
+    project(1),
+    project(2),
+    ...numbers.map((number) =>
+      issue(number, { parent: number % 2 === 0 ? 1 : 2, blockedBy: [`${SHOP} 1`] }),
+    ),
+  ]
+  const { issues } = await start().load()
+  expect(issues).toHaveLength(130)
+  expect(issues.every(({ blockedByIds }) => blockedByIds.join('') === '10-1')).toBe(true)
+  expect(asked.filter(({ name }) => name === 'Related')).toHaveLength(2)
 })
 
 it('leaves no relation to an issue that was deleted', async () => {

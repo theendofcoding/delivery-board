@@ -1671,7 +1671,7 @@ form.inline .field {
   margin: 0;
   max-width: none;
 }
-/* In a window, it would be cut off at the bottom. Here, the window grows with it. */
+/* Above the page, it would be cut off at the bottom of a window. */
 .new-relation .found {
   position: static;
   margin-top: 4px;

@@ -366,7 +366,7 @@ It looks when the page opens, when someone comes back to it, and every minute wh
 
 A project that someone starts in GitHub has started on that day, unless it has a start date here. Its dates are kept with the plan, because a repository does not always have date fields. Delivering a project closes its own issue in GitHub. Another day than today is only known here. An issue or a project has one person here: the first assignee. Giving it to someone else replaces all of its assignees.
 
-The relations are those that GitHub lists under "Relationships": "Blocked by", "Blocking", and "Relates to", up to 50 of each. They can lead to issues that are not in this tool, and the tool leaves those alone. "Blocked by" is something else than the label `blocked`, which is the status.
+The relations are those that GitHub lists under "Relationships". The tool reads up to 50 of "Blocked by" and "Relates to" for each issue, and "Blocking" follows from the others. They can lead to issues that are not in this tool, and the tool leaves those alone. "Blocked by" is something else than the label `blocked`, which is the status.
 
 GitHub has no way to upload an image from its API, but its `gh` program does. So the images of a text go through a folder where that program runs, which is removed right after. An image can have up to 10 MB. In a private repository, GitHub only shows an image from an address that expires after five minutes, so this tool asks for a new one in time.
 

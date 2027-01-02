@@ -1,5 +1,5 @@
 /** What blocks an issue or a project, what it blocks, and what it relates to. */
-import { type ReactElement, useRef, useState } from 'react'
+import { type ReactElement, useEffect, useRef, useState } from 'react'
 import { type Day, formatDay } from '../core/day.ts'
 import {
   currentStatus,
@@ -194,8 +194,13 @@ const AddRelation = ({
   const relation = relations.includes(chosen) ? chosen : 'relates-to'
   const offered = offeredFor(one, relation, workspace)
   const what = one.isIssue ? 'issue' : 'project'
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    // The list can start below the edge of a phone.
+    ref.current?.scrollIntoView({ block: 'nearest' })
+  }, [])
   return (
-    <div className="new-relation">
+    <div ref={ref} className="new-relation">
       <div>
         <Field label="Relation">
           <select
@@ -249,7 +254,9 @@ const AddRelation = ({
             note: stateText(each, relation, workspace),
           })}
           countText={(count) => plural(count, what)}
-          nobodyText={(text) => `No ${what} to choose matches “${text}”.`}
+          nobodyText={(text) =>
+            `No ${what} to choose matches “${text}”.${relation === 'relates-to' ? '' : ' One that is finished, or that would make a circle, is not in this list.'}`
+          }
           failedText="The search did not work."
           onAdd={(other) => {
             save({ one, other, relation }, true, workspace)

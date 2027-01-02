@@ -85,26 +85,36 @@ const BLOCKED = 'blocked'
 const READ_ALL_MS = 10 * 60_000
 
 const USER = 'id login name'
-const ISSUE = `
+const RELATIONS = `
+  blockedBy(first: 50) { nodes { number repository { databaseId } } }
+  relatesTo(first: 50) { nodes { number repository { databaseId } } }
+`
+const FIELDS = `
   id number url title body state stateReason createdAt updatedAt closedAt viewerCanDelete
   status { id name category { name } }
   repository { databaseId nameWithOwner }
   parent { number repository { databaseId } }
   labels(first: 20) { nodes { name } }
   assignees(first: 1) { nodes { ${USER} } }
-  blockedBy(first: 50) { nodes { number repository { databaseId } } }
-  relatesTo(first: 50) { nodes { number repository { databaseId } } }
 `
+const ISSUE = `${FIELDS} ${RELATIONS}`
 // GitHub allows 100 sub-issues.
 const PROJECTS = `query Projects($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner viewerPermission
     issues(first: 20, after: $after, filterBy: { labels: ["${PROJECT}"] }) {
       pageInfo { hasNextPage endCursor }
-      nodes { ${ISSUE} subIssues(first: 100) { nodes { ${ISSUE} } } }
+      nodes { ${ISSUE} subIssues(first: 100) { nodes { ${FIELDS} } } }
     }
   }
 }`
+// GitHub counts what a question could bring. With the relations of every sub-issue that there could be,
+// each page of projects would take twice as much of what it allows in an hour.
+const RELATED = `query Related($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on Issue { id ${RELATIONS} } }
+}`
+/** How many things GitHub gives by their ids at once. */
+const MAX_IDS = 100
 const CHANGED = `query Changed($owner: String!, $name: String!, $after: String, $since: DateTime!) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $after, filterBy: { since: $since }) {
@@ -414,8 +424,8 @@ export const createGithubTracker = ({
   /** After a change made here, the copy already has it. */
   let isFresh = false
 
-  /** GitHub does not count a relation as a change, so the copy can miss what someone did there. */
   type Related = { changed: { issue: GithubIssue; relatedIssue?: GithubIssue } }
+  /** GitHub does not count a relation as a change, so the copy can miss what someone did there. */
   const relate = async (question: string, variables: Record<string, string>): Promise<Related> => {
     const answer = await noThrow(async () => send<Related>(question, variables))
     if (isNormalizedError(answer)) {
@@ -435,23 +445,47 @@ export const createGithubTracker = ({
     }
   }
 
+  type SubIssue = Omit<GithubIssue, 'blockedBy' | 'relatesTo'>
+  const withRelations = async (issues: readonly SubIssue[]): Promise<GithubIssue[]> => {
+    const starts = Array.from(
+      { length: Math.ceil(issues.length / MAX_IDS) },
+      (_, page) => page * MAX_IDS,
+    )
+    type Found = Pick<GithubIssue, 'id' | 'blockedBy' | 'relatesTo'>
+    const answers = await Promise.all(
+      starts.map(async (start) =>
+        send<{ nodes: (Found | null)[] }>(RELATED, {
+          ids: issues.slice(start, start + MAX_IDS).map(({ id }) => id),
+        }),
+      ),
+    )
+    const found = new Map(
+      answers.flatMap(({ nodes }) => nodes).flatMap((one) => (one ? [[one.id, one]] : [])),
+    )
+    const none = { blockedBy: { nodes: [] }, relatesTo: { nodes: [] } }
+    return issues.map((issue) => ({ ...issue, ...none, ...found.get(issue.id) }))
+  }
   const readAll = async (repos: readonly Repository[]): Promise<void> => {
     const at = now().getTime()
     const answers = await Promise.all(
       repos.map(async (repository) => {
         // `null` is an issue in a repository that this person cannot see.
-        type Found = GithubIssue & { subIssues: { nodes: (GithubIssue | null)[] } }
+        type Found = GithubIssue & { subIssues: { nodes: (SubIssue | null)[] } }
         const answer = await unlessLost(issuesOf<Found>(repository.name, PROJECTS))
         // Someone else can have taken the name of a repository that is gone.
         return answer && String(answer.databaseId) === repository.id ? answer : null
       }),
     )
-    const issues = answers.flatMap((answer) =>
-      (answer?.found ?? []).flatMap(({ subIssues, ...project }) => [
+    const found = answers
+      .flatMap((answer) => answer?.found ?? [])
+      .map(({ subIssues, ...project }) => ({
         project,
-        ...subIssues.nodes.filter((one) => one !== null),
-      ]),
-    )
+        subIssues: subIssues.nodes.filter((one) => one !== null),
+      }))
+    const issues = [
+      ...found.map(({ project }) => project),
+      ...(await withRelations(found.flatMap(({ subIssues }) => subIssues))),
+    ]
     sources = repos.map((repository, index) => {
       const answer = answers[index]
       // By its new name, when it has one.
