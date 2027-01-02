@@ -1,3 +1,14 @@
+/* Inside the built file, so that opening it contacts no font service. Latin letters only, to keep the file small. */
+@font-face {
+  font-family: Inter;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: Fraunces;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/fraunces/files/fraunces-latin-opsz-normal.woff2') format('woff2');
+}
 :root {
   color-scheme: light dark;
   --bg: light-dark(#ffffff, #050d17);
