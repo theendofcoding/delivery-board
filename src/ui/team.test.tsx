@@ -150,7 +150,7 @@ it('says that it offers only a part of very many people who have work', async ()
   }
   const user = await open('#team', 'Core team')
   await user.click(screen.getByLabelText('Add someone'))
-  screen.getByText('123 people with work, not on the team yet (first 100)')
+  screen.getByText('First 100 people. Type to search.')
   expect(within(screen.getByRole('listbox')).getAllByRole('option')).toHaveLength(100)
 })
 
@@ -168,17 +168,21 @@ it('offers people who have work, and says so when it finds nobody or cannot sear
     name: `Person ${index}`,
     handle: null,
   }))
+  // Someone on the team already goes last, and is not one of the hundred here.
+  const onTeam = { id: 'person-0', name: 'Priya Nair', handle: null }
   // Each repository gives a hundred at most, so nobody knows how many there are.
   for (const [letter, found] of [
-    ['p', people],
+    ['p', [onTeam, ...people]],
     ['e', people.slice(0, 100)],
   ] as const) {
-    vi.spyOn(services.tracker, 'findPeople').mockResolvedValueOnce(found)
+    vi.spyOn(services.tracker, 'findPeople').mockResolvedValueOnce([...found])
     await user.clear(field)
     await user.type(field, letter)
     await screen.findByText('First 100 people. Keep typing.')
+    expect(list.queryByRole('option', { name: /Priya Nair/u })).toBeNull()
     expect(list.getAllByRole('option')).toHaveLength(100)
   }
+
   await user.clear(field)
   await user.type(field, 'zzz')
   await screen.findByText(

@@ -1760,7 +1760,7 @@ it('shows a hundred at most, and says how to find the others', async () => {
         Array.from({ length: 200 }, (_, index) => ({
           ...one,
           id: `${one.id}${1000 + index}`,
-          title: `Clone ${index}`,
+          title: `Clone ${index} ${index < 100 ? 'early' : 'late'}`,
         })),
       )
     return { ...all, issues: [...all.issues, ...copies] }
@@ -1780,6 +1780,8 @@ it('shows a hundred at most, and says how to find the others', async () => {
   await user.keyboard('{ArrowUp}')
   expect(scroll.mock.contexts).toStrictEqual([options()[99]])
   expect(options()[99]?.getAttribute('aria-selected')).toBe('true')
+  await user.type(field, ' late')
+  screen.getByText('100 issues found')
   await user.type(field, ' 150')
   screen.getByText('1 issue found')
 })

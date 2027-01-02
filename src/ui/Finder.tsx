@@ -14,7 +14,7 @@ import { keepNear, placeInSight } from './listPlace.ts'
 import { tabFor } from './parts.tsx'
 import { elementWithId } from './route.ts'
 
-/** Nobody reads a longer list. It says that there are more, and that a longer text finds them. */
+/** Nobody reads a longer list. It says that there are more, and asks for more letters. */
 const MAX_SHOWN = 100
 /** The tracker does not have to answer to every letter. */
 const PAUSE_MS = 200
@@ -205,11 +205,13 @@ export const Finder = <T extends { id: string }>({
     }
     const count = countText(all.length)
     const isCut = all.length > MAX_SHOWN
+    if (asked === '' && isCut) {
+      // With a title, these are not all that the search has, so there is no total.
+      const first = suggestedTitle === undefined ? `${MAX_SHOWN} of ${count}` : countText(MAX_SHOWN)
+      return `First ${first}. Type to search.`
+    }
     if (asked === '') {
-      if (suggestedTitle !== undefined && all.length > 0) {
-        return `${suggestedTitle}${isCut ? ` (first ${MAX_SHOWN})` : ''}`
-      }
-      return isCut ? `First ${MAX_SHOWN} of ${count}. Type to search.` : all.length > 0 ? count : ''
+      return all.length === 0 ? '' : (suggestedTitle ?? count)
     }
     if (shown.length === 0) {
       return nobodyText(asked)
