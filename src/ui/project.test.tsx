@@ -1604,6 +1604,13 @@ it('shows both ends of a relation, and removes it from either one', async () => 
   const user = await open(projectHref(project.id), one)
   await relate(user, 'Blocks', other)
   await screen.findByText(`“${one}” now blocks “${other}”.`)
+  expect(related('Blocks')).toStrictEqual([other])
+  await user.click(screen.getByRole('button', { name: 'Undo', hidden: true }))
+  await waitFor(() => {
+    expect(related('Blocks')).toStrictEqual([])
+  })
+  await relate(user, 'Blocks', other)
+  await screen.findByText(`“${one}” now blocks “${other}”.`)
   await relate(user, 'Relates to', other)
   await screen.findByText(`“${one}” now relates to “${other}”.`)
   expect([related('Blocks'), related('Relates to')]).toStrictEqual([[other], [other]])
@@ -1615,6 +1622,11 @@ it('shows both ends of a relation, and removes it from either one', async () => 
   await user.click(screen.getByRole('button', { name: `Remove “${one}” from “Relates to”` }))
   await screen.findByText(`“${other}” no longer relates to “${one}”.`)
   expect((await projectCalled(one)).project.relatedIds).toStrictEqual([])
+  await user.click(screen.getByRole('button', { name: 'Undo', hidden: true }))
+  await waitFor(async () => {
+    expect((await projectCalled(one)).project.relatedIds).toStrictEqual([second.id])
+  })
+  expect(related('Relates to')).toStrictEqual([one])
 })
 
 it('links issues, also of different projects, and says on the board what blocks one', async () => {
@@ -1646,7 +1658,7 @@ it('says how many relations are not in this tool', async () => {
     return { ...all, projects: all.projects.filter(({ id }) => id !== other.id) }
   }
   await open(projectHref(project.id), project.title)
-  screen.getByText('2 more are not in this tool.')
+  screen.getByText('2 are not in this tool.')
 })
 
 it('does not say when a project could finish while one without an end blocks it', async () => {
@@ -1684,6 +1696,52 @@ it('offers nothing that would make a circle, and nothing that is over', async ()
   expect(await offered('Relates to', 'New billing emails')).toBe(1)
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(screen.queryByRole('combobox', { name: 'Relation' })).toBeNull()
+})
+
+it('offers only a link for something that is over', async () => {
+  const { issues } = await services.tracker.load()
+  const title = 'Update the help page'
+  const issue = issues.find((one) => one.title === title)
+  await services.tracker.moveIssue(issue?.id ?? '', 'done')
+  const user = await open(issueHref(issue?.id ?? ''), title)
+  await user.click(screen.getByRole('button', { name: 'Add relation' }))
+  const choice = within(screen.getByRole('combobox', { name: 'Relation' }))
+  expect(choice.getAllByRole('option').map(({ textContent }) => textContent)).toStrictEqual([
+    'Relates to',
+  ])
+})
+
+it('says so when there is nothing to choose', async () => {
+  const { project } = await projectCalled('Dark mode for reports')
+  const load = services.tracker.load
+  services.tracker.load = async () => ({ ...(await load()), projects: [project] })
+  const user = await open(projectHref(project.id), project.title)
+  await user.click(screen.getByRole('button', { name: 'Add relation' }))
+  screen.getByText('There is no other project to choose.')
+  expect(screen.queryByRole('combobox', { name: 'Project' })).toBeNull()
+})
+
+it('keeps the list of a new relation open until someone is done with it', async () => {
+  const { issues, project } = await projectCalled('Security audit export')
+  const [issue] = issues
+  const user = await open(projectHref(project.id), project.title)
+  await user.click(screen.getByRole('button', { name: 'Add relation' }))
+  globalThis.location.hash = issueHref(issue?.id ?? '')
+  const dialog = within(await screen.findByRole('dialog'))
+  await user.click(dialog.getByRole('button', { name: 'Add relation' }))
+  // The page below has the same form, and keeps its own.
+  const choice = dialog.getByRole('combobox', { name: 'Relation' })
+  await waitFor(() => {
+    expect(document.activeElement).toBe(choice)
+  })
+  await user.click(dialog.getByRole('combobox', { name: 'Issue' }))
+  await user.click(dialog.getByRole('heading', { name: 'Comments' }))
+  dialog.getByRole('listbox')
+  choice.focus()
+  await user.keyboard('{Escape}')
+  expect(dialog.queryByRole('listbox')).toBeNull()
+  // Only the form is gone.
+  dialog.getByRole('button', { name: 'Add relation' })
 })
 
 it('shows a relation again when it could not be saved', async () => {

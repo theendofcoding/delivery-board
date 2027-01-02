@@ -80,3 +80,12 @@ export const openBlockers = (
         ...(blockedByIds.includes(project.id) && project.finishedOn === null ? [project] : []),
         ...issues.filter((one) => blockedByIds.includes(one.id) && currentStatus(one) !== 'done'),
       ])
+
+/** What is left of the relations of one after another one was deleted. */
+export const withoutRelations = (
+  { blockedByIds, relatedIds }: Linked,
+  id: string,
+): Pick<Linked, 'blockedByIds' | 'relatedIds'> => ({
+  blockedByIds: withRelation(blockedByIds, id, false),
+  relatedIds: withRelation(relatedIds, id, false),
+})

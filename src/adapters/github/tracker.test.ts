@@ -1140,6 +1140,33 @@ it('links two issues on both sides, and takes it back from either one', async ()
   expect(names().filter((name) => name.endsWith('elate'))).toStrictEqual(['Relate', 'Unrelate'])
 })
 
+it('leaves no relation to an issue that was deleted', async () => {
+  github = [
+    project(1),
+    issue(2, { parent: 1 }),
+    issue(3, { parent: 1, blockedBy: [`${SHOP} 2`], relatesTo: [`${SHOP} 2`] }),
+  ]
+  const tracker = start()
+  await tracker.load()
+  await tracker.remove('10-2')
+  const [left] = (await tracker.load()).issues
+  expect([left?.id, left?.blockedByIds, left?.relatedIds]).toStrictEqual(['10-3', [], []])
+})
+
+it('reads everything again after GitHub refused a relation', async () => {
+  github = [project(1), project(2)]
+  const tracker = start()
+  await tracker.load()
+  // Someone adds the same one in GitHub, which does not count as a change.
+  const by = github[1]
+  github = github.map((one) =>
+    by && one.number === 1 ? { ...one, blockedBy: { nodes: [by] } } : one,
+  )
+  await expect(tracker.setBlockedBy('10-1', '10-2', true)).rejects.toThrow('already been taken')
+  expect((await tracker.load()).projects[0]?.blockedByIds).toStrictEqual(['10-2'])
+  await tracker.setBlockedBy('10-1', '10-2', true)
+})
+
 it('keeps what blocks a project and is not here', async () => {
   github = [project(1, { blockedBy: [`${SHOP} 3`, null, `${SHOP} 2`] }), project(2), issue(3)]
   const tracker = start()

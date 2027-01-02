@@ -414,6 +414,18 @@ export const createGithubTracker = ({
   /** After a change made here, the copy already has it. */
   let isFresh = false
 
+  /** GitHub does not count a relation as a change, so the copy can miss what someone did there. */
+  type Related = { changed: { issue: GithubIssue; relatedIssue?: GithubIssue } }
+  const relate = async (question: string, variables: Record<string, string>): Promise<Related> => {
+    const answer = await noThrow(async () => send<Related>(question, variables))
+    if (isNormalizedError(answer)) {
+      // It refuses one that is there already. The next look at everything finds that out.
+      readAllAt = 0
+      throw answer
+    }
+    return answer
+  }
+
   const noteRead = (issues: readonly GithubIssue[]): void => {
     for (const issue of issues) {
       const last = readUpTo.get(repositoryOf(issue))
@@ -895,10 +907,10 @@ export const createGithubTracker = ({
       if (idsOf(issue.blockedBy).includes(otherId) === isBlocked) {
         return
       }
-      const { changed } = await send<{ changed: { issue: GithubIssue } }>(
-        isBlocked ? BLOCK : UNBLOCK,
-        { id: issue.id, by: githubIssueWith(otherId).id },
-      )
+      const { changed } = await relate(isBlocked ? BLOCK : UNBLOCK, {
+        id: issue.id,
+        by: githubIssueWith(otherId).id,
+      })
       keep(changed.issue)
     },
     setRelated: async (id, otherId, isRelated) => {
@@ -906,13 +918,14 @@ export const createGithubTracker = ({
       if (idsOf(issue.relatesTo).includes(otherId) === isRelated) {
         return
       }
-      type Changed = { changed: { issue: GithubIssue; relatedIssue: GithubIssue } }
-      const { changed } = await send<Changed>(isRelated ? RELATE : UNRELATE, {
+      const { changed } = await relate(isRelated ? RELATE : UNRELATE, {
         id: issue.id,
         to: githubIssueWith(otherId).id,
       })
       keep(changed.issue)
-      keep(changed.relatedIssue)
+      if (changed.relatedIssue) {
+        keep(changed.relatedIssue)
+      }
     },
     cancel: async (id) => {
       const issue = githubIssueWith(id)
@@ -933,6 +946,12 @@ export const createGithubTracker = ({
     remove: async (id) => {
       await send(DELETE, { id: githubIssueWith(id).id })
       copy.delete(id)
+      const without = ({ nodes }: GithubIssue['blockedBy']): GithubIssue['blockedBy'] => ({
+        nodes: nodes.filter((one) => one === null || idOf(one) !== id),
+      })
+      for (const [key, { blockedBy, relatesTo, ...one }] of copy) {
+        copy.set(key, { ...one, blockedBy: without(blockedBy), relatesTo: without(relatesTo) })
+      }
       isFresh = true
     },
     loadDetails: async (id, count) => {

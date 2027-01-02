@@ -66,7 +66,7 @@ Two projects, or two issues, can have a relation. It lives in the tracker, and n
 - **Blocks:** the same relation, seen from the other end.
 - **Relates to:** only a link, for who reads it. Both ends show it.
 
-Someone can add and remove each kind on the page of a project and in an issue, with an undo. Two things can never block each other, also not through others, so those that would make such a circle are not offered. Neither are finished ones, except for "relates to". A project and an issue can have a relation in the tracker. The tool shows it, but does not offer it. It says how many relations lead to something that is not in this tool.
+Someone can add and remove each kind on the page of a project and in an issue, with an undo. Two things can never block each other, also not through others, so those that would make such a circle are not offered. Neither are finished ones, except for "relates to". A project and an issue can have a relation in the tracker. The tool shows it, but does not offer it. For "blocked by" and "relates to", it says how many lead to something that is not in this tool. What something blocks outside this tool shows only in the tracker.
 
 What a relation does:
 
@@ -260,7 +260,7 @@ Colors follow the device, until someone chooses light or dark at the top right. 
 
 ### An issue
 
-An issue opens on top of the screen it was opened from, and closing it goes back there. One button gives it the whole page. Its link is the same in both, and someone who opens that link elsewhere gets the whole page. On the board, a click with Ctrl or Cmd opens it in a new tab.
+An issue opens on top of the screen it was opened from, and closing it goes back there, also when that was another issue. One button gives it the whole page. Its link is the same in both, and someone who opens that link elsewhere gets the whole page. On the board, a click with Ctrl or Cmd opens it in a new tab.
 
 The logo of the tracker, the key, and an arrow are one link to its page in the tracker, when the tracker has one. The project of an issue is with its status and its assignee, below the word "Project". Its relations are between its description and its comments.
 

@@ -150,12 +150,20 @@ const save = (link: Link, isNow: boolean, workspace: Workspace): void => {
   })
 }
 
+const isOver = ({ of }: Item): boolean =>
+  'statusChanges' in of ? currentStatus(of) === 'done' : of.finishedOn !== null
+
+/** What is over holds nothing up, and nothing can hold it up. */
+const relationsFor = (one: Item): readonly Relation[] =>
+  isOver(one) ? RELATIONS.filter((each) => each === 'relates-to') : RELATIONS
+
+/** An issue can be above the page of its project, which has the same field. */
+const fieldOf = ({ isIssue }: Item): string => (isIssue ? 'relation' : 'project-relation')
+
 /** Those to choose from: what is still open first, and what is close to it before the rest. */
 const offeredFor = (one: Item, relation: Relation, workspace: Workspace): Item[] => {
   const all = itemsOf(byPriority(workspace.projects))
   const byId = new Map(all.map((each) => [each.id, each.of]))
-  const isOver = ({ of, planned }: Item): boolean =>
-    'statusChanges' in of ? currentStatus(of) === 'done' : planned.project.finishedOn !== null
   const isNear = ({ planned }: Item): boolean =>
     one.isIssue
       ? planned.project.id === one.planned.project.id
@@ -166,7 +174,6 @@ const offeredFor = (one: Item, relation: Relation, workspace: Workspace): Item[]
       (each) =>
         each.isIssue === one.isIssue &&
         canRelate(one.of, each.of, relation, byId) &&
-        // What is over holds nothing up, and nothing can hold it up.
         (relation === 'relates-to' || !isOver(each)),
     )
     .toSorted((first, second) => place(first) - place(second))
@@ -181,7 +188,10 @@ const AddRelation = ({
   workspace: Workspace
   onDone: () => void
 }): ReactElement => {
-  const [relation, setRelation] = useState<Relation>('blocked-by')
+  const relations = relationsFor(one)
+  const [chosen, setChosen] = useState<Relation>('blocked-by')
+  // It can be finished in the meantime.
+  const relation = relations.includes(chosen) ? chosen : 'relates-to'
   const offered = offeredFor(one, relation, workspace)
   const what = one.isIssue ? 'issue' : 'project'
   return (
@@ -189,13 +199,22 @@ const AddRelation = ({
       <div>
         <Field label="Relation">
           <select
-            name="relation"
+            name={fieldOf(one)}
             value={relation}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') {
+                return
+              }
+
+              // In a window, it would close that too.
+              event.preventDefault()
+              onDone()
+            }}
             onChange={(event) => {
-              setRelation(RELATIONS.find((each) => each === event.target.value) ?? relation)
+              setChosen(RELATIONS.find((each) => each === event.target.value) ?? relation)
             }}
           >
-            {RELATIONS.map((each) => (
+            {relations.map((each) => (
               <option key={each} value={each}>
                 {LABELS[each]}
               </option>
@@ -204,39 +223,40 @@ const AddRelation = ({
         </Field>
         <small>{HINTS[what][relation]}</small>
       </div>
-      <Finder
-        // What someone can choose depends on it.
-        key={relation}
-        label={one.isIssue ? 'Issue' : 'Project'}
-        name="related"
-        placeholder="Title or number"
-        things={one.isIssue ? 'Issues' : 'Projects'}
-        suggested={offered}
-        suggestedTitle={
-          offered.length === 0
-            ? `There is no other ${what} to choose.`
-            : 'Choose one, or type to search'
-        }
-        find={async (text) => {
-          const words = plain(text).split(' ')
-          return offered.filter(({ of }) => {
-            const name = plain(`${of.title} ${of.key}`)
-            return words.every((word) => name.includes(word))
-          })
-        }}
-        show={(each) => ({
-          name: each.of.title,
-          detail: one.isIssue ? `${each.of.key} · ${each.planned.project.title}` : each.of.key,
-          note: stateText(each, relation, workspace),
-        })}
-        countText={(count) => plural(count, what)}
-        nobodyText={(text) => `No ${what} to choose matches “${text}”.`}
-        failedText="The search did not work."
-        onAdd={(other) => {
-          save({ one, other, relation }, true, workspace)
-          onDone()
-        }}
-      />
+      {offered.length === 0 ? (
+        <p>There is no other {what} to choose.</p>
+      ) : (
+        <Finder
+          // What someone can choose depends on it.
+          key={relation}
+          label={one.isIssue ? 'Issue' : 'Project'}
+          name="related"
+          placeholder="Title or number"
+          things={one.isIssue ? 'Issues' : 'Projects'}
+          suggested={offered}
+          suggestedTitle="Choose one, or type to search"
+          onEscape={onDone}
+          find={async (text) => {
+            const words = plain(text).split(' ')
+            return offered.filter(({ of }) => {
+              const name = plain(`${of.title} ${of.key}`)
+              return words.every((word) => name.includes(word))
+            })
+          }}
+          show={(each) => ({
+            name: each.of.title,
+            detail: one.isIssue ? `${each.of.key} · ${each.planned.project.title}` : each.of.key,
+            note: stateText(each, relation, workspace),
+          })}
+          countText={(count) => plural(count, what)}
+          nobodyText={(text) => `No ${what} to choose matches “${text}”.`}
+          failedText="The search did not work."
+          onAdd={(other) => {
+            save({ one, other, relation }, true, workspace)
+            onDone()
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -258,9 +278,11 @@ export const Relations = ({
   const known = new Set(items.map(({ id }) => id))
   const unknown = new Set([...of.blockedByIds, ...of.relatedIds].filter((id) => !known.has(id)))
     .size
-  const toButton = (): void => {
-    focusSoon(() => buttonRef.current)
-  }
+  const shown = RELATIONS.map((relation) => ({
+    relation,
+    others: items.filter((each) => isRelated(of, each.of, relation)),
+  })).filter(({ others }) => others.length > 0)
+  const more = shown.length > 0 ? ' more' : ''
   return (
     <section className="texts relations">
       <div className="issue-heading">
@@ -272,7 +294,7 @@ export const Relations = ({
           onClick={() => {
             setIsAdding(!isAdding)
             if (!isAdding) {
-              focusSoon('relation')
+              focusSoon(fieldOf(one))
             }
           }}
         >
@@ -285,48 +307,44 @@ export const Relations = ({
           workspace={workspace}
           onDone={() => {
             setIsAdding(false)
-            toButton()
+            focusSoon(() => buttonRef.current)
           }}
         />
       )}
-      {RELATIONS.map((relation) => {
-        const others = items.filter((each) => isRelated(of, each.of, relation))
-        return (
-          others.length > 0 && (
-            <div key={relation} role="group" aria-label={LABELS[relation]}>
-              <small>{LABELS[relation]}</small>
-              <ul>
-                {others.map((other) => (
-                  <li key={other.id}>
-                    <a href={other.isIssue ? issueHref(other.id) : projectHref(other.id)}>
-                      {other.of.title}
-                    </a>
-                    <small>
-                      {other.isIssue && `${other.of.key} · `}
-                      {stateText(other, relation, workspace)}
-                    </small>
-                    <button
-                      type="button"
-                      className="quiet"
-                      aria-label={`Remove “${other.of.title}” from “${LABELS[relation]}”`}
-                      title="Remove"
-                      onClick={() => {
-                        save({ one, other, relation }, false, workspace)
-                        toButton()
-                      }}
-                    >
-                      <Icon lines="M6 6l12 12M18 6 6 18" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )
-        )
-      })}
+      {shown.map(({ relation, others }) => (
+        <div key={relation} role="group" aria-label={LABELS[relation]}>
+          <small>{LABELS[relation]}</small>
+          <ul>
+            {others.map((other) => (
+              <li key={other.id}>
+                <a href={other.isIssue ? issueHref(other.id) : projectHref(other.id)}>
+                  {other.of.title}
+                </a>
+                <small>
+                  {other.isIssue && `${other.of.key} · `}
+                  {stateText(other, relation, workspace)}
+                </small>
+                <button
+                  type="button"
+                  className="quiet"
+                  aria-label={`Remove “${other.of.title}” from “${LABELS[relation]}”`}
+                  title="Remove"
+                  onClick={() => {
+                    save({ one, other, relation }, false, workspace)
+                    // With the form open, that button is the one that closes it.
+                    focusSoon(isAdding ? fieldOf(one) : () => buttonRef.current)
+                  }}
+                >
+                  <Icon lines="M6 6l12 12M18 6 6 18" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
       {unknown > 0 && (
         <small>
-          {unknown === 1 ? 'One more is' : `${unknown} more are`} not in this tool.
+          {unknown === 1 ? `One${more} is` : `${unknown}${more} are`} not in this tool.
           {of.url !== null && (
             <>
               {' '}

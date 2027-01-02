@@ -60,7 +60,7 @@ it('counts only what still blocks an issue', () => {
     relatedIds: [],
     ...fields,
   })
-  const blocked = issue('3', { blockedByIds: ['1', '2', 'B2', 'C3', 'elsewhere'] })
+  const blocked = issue('3', { blockedByIds: ['1', '2', 'elsewhere'] })
   const done = issue('2', { statusChanges: [{ on: '2026-04-02', to: 'done' }] })
   const projects = [
     { ...planned({ title: 'A1' }), issues: [issue('1'), done, blocked] },
@@ -68,6 +68,6 @@ it('counts only what still blocks an issue', () => {
     planned({ title: 'C3', finishedOn: '2026-04-02' }),
   ]
   const ids = projects.map(({ project }) => project.id)
-  const own = { ...blocked, blockedByIds: ['1', '2', 'elsewhere', ids[1] ?? '', ids[2] ?? ''] }
-  expect(openBlockers(own, projects).map(({ id }) => id)).toStrictEqual(['1', ids[1]])
+  const own = { ...blocked, blockedByIds: [...blocked.blockedByIds, ...ids] }
+  expect(openBlockers(own, projects).map(({ id }) => id)).toStrictEqual([ids[0], '1', ids[1]])
 })
