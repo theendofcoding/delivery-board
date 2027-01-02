@@ -14,12 +14,8 @@ import { keepNear, placeInSight } from './listPlace.ts'
 import { tabFor } from './parts.tsx'
 import { elementWithId } from './route.ts'
 
-/** How many it draws at once. The next ones come before someone has scrolled to the end. */
-const PAGE = 50
-/** In pixels, and about a whole list. */
-const NEAR_END = 400
-/** In pixels, about one of them. The list leaves room for the others, for its scrollbar. */
-const ROW = 62
+/** Nobody reads a longer list. It says that there are more, and that a longer text finds them. */
+const MAX_SHOWN = 100
 /** The tracker does not have to answer to every letter. */
 const PAUSE_MS = 200
 
@@ -81,7 +77,6 @@ export const Finder = <T extends { id: string }>({
   const [isOpen, setIsOpen] = useState(false)
   /** Nothing, until someone types, scrolls, or uses the arrow keys: Enter must not add a stranger. */
   const [active, setActive] = useState(-1)
-  const [most, setMost] = useState(PAGE)
   const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -97,9 +92,9 @@ export const Finder = <T extends { id: string }>({
   const found = (asked === '' ? suggested : answer?.found) ?? []
   const all = found === 'failed' || !isAnswered ? [] : found
   // Enter adds the first one, so that has to be one that can still be added.
-  const sorted = all.toSorted((one, other) => Number(isAdded(one)) - Number(isAdded(other)))
-  const shown = sorted.slice(0, most)
-  const roomBelow = (sorted.length - shown.length) * ROW
+  const shown = all
+    .toSorted((one, other) => Number(isAdded(one)) - Number(isAdded(other)))
+    .slice(0, MAX_SHOWN)
 
   const ask = async (question: string): Promise<void> => {
     const result = await noThrow(async () => find?.(question) ?? [])
@@ -114,7 +109,6 @@ export const Finder = <T extends { id: string }>({
   const search = (typed: string): void => {
     setText(typed)
     setIsOpen(true)
-    setMost(PAGE)
     isByKeyRef.current = false
     // Enter takes the first one, so that has to be in sight.
     if (listRef.current) {
@@ -143,7 +137,6 @@ export const Finder = <T extends { id: string }>({
 
   const close = (): void => {
     setIsOpen(false)
-    setMost(PAGE)
     // The list can have others when it opens again.
     setActive(asked === '' ? -1 : 0)
   }
@@ -196,11 +189,10 @@ export const Finder = <T extends { id: string }>({
     if (!isOpen) {
       setIsOpen(true)
     } else if (shown.length > 0) {
-      const next = active === -1 && step === -1 ? sorted.length - 1 : active + step
-      const place = (next + sorted.length) % sorted.length
+      const next = active === -1 && step === -1 ? shown.length - 1 : active + step
+      const place = (next + shown.length) % shown.length
       isByKeyRef.current = true
       setActive(place)
-      setMost(Math.max(most, place + PAGE))
     }
   }
 
@@ -211,14 +203,22 @@ export const Finder = <T extends { id: string }>({
     if (found === 'failed') {
       return `${failedText}${asked === '' ? '' : ' Press Enter to try again.'}`
     }
+    const first = `First ${MAX_SHOWN} of ${countText(all.length)}`
     if (asked === '') {
-      return shown.length === 0 ? '' : (suggestedTitle ?? countText(all.length))
+      return all.length > MAX_SHOWN
+        ? `${first}. Type to search.`
+        : all.length === 0
+          ? ''
+          : (suggestedTitle ?? countText(all.length))
     }
     if (shown.length === 0) {
       return nobodyText(asked)
     }
+    if (all.length > MAX_SHOWN) {
+      return `${first}. Keep typing.`
+    }
     return find && all.length >= MOST_FOUND
-      ? `${countText(all.length)} or more. Keep typing to see fewer.`
+      ? `${countText(all.length)} or more. Keep typing.`
       : `${countText(all.length)} found`
   })()
   const isListed = isOpen && (shown.length > 0 || status !== '')
@@ -302,21 +302,9 @@ export const Finder = <T extends { id: string }>({
             // Keeps the focus in the field, also for the scrollbar.
             event.preventDefault()
           }}
-          onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
-            const left = scrollHeight - roomBelow - scrollTop - clientHeight
-            if (roomBelow > 0 && left < NEAR_END) {
-              // Someone who drags the scrollbar can be far below what is there.
-              setMost(shown.length + PAGE + Math.ceil(Math.max(0, -left) / ROW))
-            }
-          }}
         >
           <p role="status">{isListed ? status : ''}</p>
-          <div
-            id={`${id}-list`}
-            role="listbox"
-            aria-label={things}
-            style={{ paddingBottom: roomBelow }}
-          >
+          <div id={`${id}-list`} role="listbox" aria-label={things}>
             {isAnswered &&
               shown.map((one, index) => {
                 const { name: title, detail = null, note = null } = show(one)
@@ -328,8 +316,6 @@ export const Finder = <T extends { id: string }>({
                     id={`${id}-${index}`}
                     role="option"
                     aria-selected={index === active}
-                    aria-setsize={sorted.length}
-                    aria-posinset={index + 1}
                     aria-disabled={isAdded(one)}
                     onPointerMove={() => {
                       setActive(index)

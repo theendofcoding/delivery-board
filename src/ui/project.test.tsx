@@ -1749,7 +1749,7 @@ it('says how many issues there are, and finds one from another project by its li
   await screen.findByText(`“${one}” is now blocked by “${other}”.`)
 })
 
-it('draws a long list in parts, and the keyboard gets to its end', async () => {
+it('shows a hundred at most, and says how to find the others', async () => {
   const load = services.tracker.load
   const title = 'Update the help page'
   services.tracker.load = async () => {
@@ -1769,38 +1769,19 @@ it('draws a long list in parts, and the keyboard gets to its end', async () => {
   const user = await open(issueHref(issues.find((one) => one.title === title)?.id ?? ''), title)
   await user.click(screen.getByRole('button', { name: 'Add relation' }))
   const field = screen.getByRole('combobox', { name: 'Issue' })
+  await user.click(field)
+  screen.getByText(/^First 100 of 2\d\d issues\. Type to search\.$/u)
   await user.type(field, 'clone')
-  screen.getByText('200 issues found')
+  screen.getByText('First 100 of 200 issues. Keep typing.')
   const options = (): HTMLElement[] => within(screen.getByRole('listbox')).getAllByRole('option')
-  expect(options()).toHaveLength(50)
-  expect(options()[0]?.getAttribute('aria-setsize')).toBe('200')
-  const list = options()[0]?.closest('.found') ?? field
-  const scrollTo = (scrollTop: number): void => {
-    Object.defineProperties(list, {
-      scrollHeight: { configurable: true, value: 200 * 62 },
-      clientHeight: { configurable: true, value: 380 },
-    })
-    list.scrollTop = scrollTop
-    fireEvent.scroll(list)
-  }
-  scrollTo(1000)
-  expect(options()).toHaveLength(50)
-  scrollTo(2400)
   expect(options()).toHaveLength(100)
-  // Also for someone who drags the scrollbar to its end at once.
-  scrollTo(200 * 62 - 380)
-  expect(options()).toHaveLength(200)
-  await user.type(field, '{Backspace}e')
-  expect(options()).toHaveLength(50)
   // From the first one up, which is the last one.
   const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined)
   await user.keyboard('{ArrowUp}')
-  expect(scroll.mock.contexts).toStrictEqual([options()[199]])
-  expect(options()).toHaveLength(200)
-  expect(options()[199]?.getAttribute('aria-selected')).toBe('true')
-  // Another search starts again.
-  await user.type(field, ' 1')
-  expect(options()).toHaveLength(50)
+  expect(scroll.mock.contexts).toStrictEqual([options()[99]])
+  expect(options()[99]?.getAttribute('aria-selected')).toBe('true')
+  await user.type(field, ' 150')
+  screen.getByText('1 issue found')
 })
 
 it('offers only a link for something that is over', async () => {

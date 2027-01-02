@@ -148,7 +148,7 @@ it('offers people who have work, and says so when it finds nobody or cannot sear
   }))
   vi.spyOn(services.tracker, 'findPeople').mockResolvedValueOnce(people)
   await user.type(field, 'p')
-  await screen.findByText('100 people or more. Keep typing to see fewer.')
+  await screen.findByText('100 people or more. Keep typing.')
   await user.clear(field)
   await user.type(field, 'zzz')
   await screen.findByText(
