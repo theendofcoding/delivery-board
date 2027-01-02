@@ -71,29 +71,29 @@ type GithubIssue = {
   parent: { number: number; repository: { databaseId: number } } | null
   labels: { nodes: { name: string }[] }
   assignees: { nodes: User[] }
-  /** Not asked for in a list of sub-issues. `null` is one that this person cannot see. */
-  blockedBy?: { nodes: (Place | null)[] }
+  /** `null` is one that this person cannot see. */
+  blockedBy: { nodes: (Place | null)[] }
+  relatesTo: { nodes: (Place | null)[] }
 }
 
 const PROJECT = 'project'
 const BLOCKED = 'blocked'
 /**
- * Giving an issue another parent, or saying what blocks it, does not count as a change. So now and then
- * it reads them all.
+ * Giving an issue another parent, or a relation, does not count as a change. So now and then it reads
+ * them all.
  */
 const READ_ALL_MS = 10 * 60_000
 
 const USER = 'id login name'
-const WORK = `
+const ISSUE = `
   id number url title body state stateReason createdAt updatedAt closedAt viewerCanDelete
   status { id name category { name } }
   repository { databaseId nameWithOwner }
   parent { number repository { databaseId } }
   labels(first: 20) { nodes { name } }
   assignees(first: 1) { nodes { ${USER} } }
-`
-const ISSUE = `${WORK}
   blockedBy(first: 50) { nodes { number repository { databaseId } } }
+  relatesTo(first: 50) { nodes { number repository { databaseId } } }
 `
 // GitHub allows 100 sub-issues.
 const PROJECTS = `query Projects($owner: String!, $name: String!, $after: String) {
@@ -101,7 +101,7 @@ const PROJECTS = `query Projects($owner: String!, $name: String!, $after: String
     databaseId nameWithOwner viewerPermission
     issues(first: 20, after: $after, filterBy: { labels: ["${PROJECT}"] }) {
       pageInfo { hasNextPage endCursor }
-      nodes { ${ISSUE} subIssues(first: 100) { nodes { ${WORK} } } }
+      nodes { ${ISSUE} subIssues(first: 100) { nodes { ${ISSUE} } } }
     }
   }
 }`
@@ -138,6 +138,16 @@ const BLOCK = `mutation Block($id: ID!, $by: ID!) {
 }`
 const UNBLOCK = `mutation Unblock($id: ID!, $by: ID!) {
   changed: removeBlockedBy(input: { issueId: $id, blockingIssueId: $by }) { issue { ${ISSUE} } }
+}`
+const RELATE = `mutation Relate($id: ID!, $to: ID!) {
+  changed: addRelatesTo(input: { issueId: $id, relatedIssueId: $to }) {
+    issue { ${ISSUE} } relatedIssue { ${ISSUE} }
+  }
+}`
+const UNRELATE = `mutation Unrelate($id: ID!, $to: ID!) {
+  changed: removeRelatesTo(input: { issueId: $id, relatedIssueId: $to }) {
+    issue { ${ISSUE} } relatedIssue { ${ISSUE} }
+  }
 }`
 const DELETE = `mutation Delete($id: ID!) {
   deleteIssue(input: { issueId: $id }) { clientMutationId }
@@ -199,9 +209,16 @@ type Place = { number: number; repository: { databaseId: number } }
 const idOf = ({ number, repository }: Place): string => `${repository.databaseId}-${number}`
 const repositoryOf = ({ repository }: Place): string => String(repository.databaseId)
 
-/** Also issues that are not projects here. The rest of the tool only counts the ones it knows. */
-const blockersOf = ({ blockedBy }: GithubIssue): string[] =>
-  (blockedBy?.nodes ?? []).flatMap((one) => (one === null ? [] : idOf(one)))
+/** Also those that are not here. The rest of the tool only counts the ones it knows. */
+const idsOf = ({ nodes }: GithubIssue['blockedBy']): string[] =>
+  nodes.flatMap((one) => (one === null ? [] : idOf(one)))
+const relationsOf = ({
+  blockedBy,
+  relatesTo,
+}: GithubIssue): Pick<Issue, 'blockedByIds' | 'relatedIds'> => ({
+  blockedByIds: idsOf(blockedBy),
+  relatedIds: idsOf(relatesTo),
+})
 
 const statusOf = (issue: GithubIssue): Status => {
   if (issue.state === 'CLOSED') {
@@ -254,7 +271,7 @@ const projectFrom = (
     dueOn: null,
     ...dates[id],
     finishedOn: issue.closedAt === null ? null : (dates[id]?.finishedOn ?? toDay(issue.closedAt)),
-    waitsForIds: blockersOf(issue),
+    ...relationsOf(issue),
   }
 }
 
@@ -275,6 +292,7 @@ const issueFrom = (
   createdOn: toDay(issue.createdAt),
   createdAt: issue.createdAt,
   statusChanges: (history[idOf(issue)] ?? []).map(({ at, to }) => ({ on: toDay(at), to })),
+  ...relationsOf(issue),
 })
 
 /**
@@ -439,9 +457,7 @@ export const createGithubTracker = ({
         .map(({ id, name: repository }) => [id, { repo: repository, since }] as const),
     ])
     noteRead(issues)
-    // A project can be the sub-issue of another one. There, GitHub was not asked what blocks it.
-    const projects = answers.flatMap((answer) => answer?.found ?? [])
-    copy = new Map([...issues, ...projects].map((issue) => [idOf(issue), issue]))
+    copy = new Map(issues.map((issue) => [idOf(issue), issue]))
     readAllAt = at
   }
   /** A project counts in the repositories that someone chose. Its issues can be in any. */
@@ -837,18 +853,6 @@ export const createGithubTracker = ({
         }),
       })
     },
-    setWaitsFor: async (id, otherId, isWaiting) => {
-      const issue = githubIssueWith(id)
-      // GitHub refuses the same one twice.
-      if (blockersOf(issue).includes(otherId) === isWaiting) {
-        return
-      }
-      const { changed } = await send<{ changed: { issue: GithubIssue } }>(
-        isWaiting ? BLOCK : UNBLOCK,
-        { id: issue.id, by: githubIssueWith(otherId).id },
-      )
-      keep(changed.issue)
-    },
     createIssue: async (projectId, { title, assigneeId, sourceId }) => {
       const issue = await create(sourceId, {
         title,
@@ -884,6 +888,31 @@ export const createGithubTracker = ({
       })
       remember(issue)
       keep(updateIssue.issue)
+    },
+    setBlockedBy: async (id, otherId, isBlocked) => {
+      const issue = githubIssueWith(id)
+      // GitHub refuses the same one twice.
+      if (idsOf(issue.blockedBy).includes(otherId) === isBlocked) {
+        return
+      }
+      const { changed } = await send<{ changed: { issue: GithubIssue } }>(
+        isBlocked ? BLOCK : UNBLOCK,
+        { id: issue.id, by: githubIssueWith(otherId).id },
+      )
+      keep(changed.issue)
+    },
+    setRelated: async (id, otherId, isRelated) => {
+      const issue = githubIssueWith(id)
+      if (idsOf(issue.relatesTo).includes(otherId) === isRelated) {
+        return
+      }
+      type Changed = { changed: { issue: GithubIssue; relatedIssue: GithubIssue } }
+      const { changed } = await send<Changed>(isRelated ? RELATE : UNRELATE, {
+        id: issue.id,
+        to: githubIssueWith(otherId).id,
+      })
+      keep(changed.issue)
+      keep(changed.relatedIssue)
     },
     cancel: async (id) => {
       const issue = githubIssueWith(id)
