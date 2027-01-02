@@ -462,6 +462,7 @@ const laterTexts = (projectId: string | null, howMany: number, workspace: Worksp
     statusChanges: [],
     blockedByIds: [],
     relatedIds: [],
+    duplicateOfId: null,
   }
   return finishTexts(
     planned,

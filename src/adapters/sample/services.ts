@@ -1,11 +1,14 @@
 import { type Day, dayOf } from '../../core/day.ts'
-import { type Issue, plain, type Project } from '../../core/model.ts'
+import { type Comment, type Issue, plain, type Project } from '../../core/model.ts'
 import { type Linked, withoutRelations, withRelation } from '../../core/relations.ts'
 import type { Services, SourceStore, Tracker } from '../../ports.ts'
 import { GITHUB } from '../github/logo.ts'
 import { changeOne } from '../lists.ts'
 import { createPlanStore } from '../planStore.ts'
 import { createSampleData, namesFor, PEOPLE, sourceIdOf, SOURCES } from './data.ts'
+
+/** The id of the comment that says so. An issue has one at most. */
+const DUPLICATE = 'duplicate'
 
 /** Sample data kept in memory. Reloading the page starts over. */
 export const createSampleServices = (today: () => Day = () => dayOf(new Date())): Services => {
@@ -33,6 +36,16 @@ export const createSampleServices = (today: () => Day = () => dayOf(new Date()))
       data.projects = changeOne(data.projects, (one) => one.id === id, fields)
     }
   }
+
+  const commentWith = (text: string, id: string = crypto.randomUUID()): Comment => ({
+    id,
+    author: me.name,
+    authorHandle: me.handle,
+    isMine: true,
+    canCheck: true,
+    at: new Date().toISOString(),
+    text,
+  })
 
   const tracker: Tracker = {
     ...GITHUB,
@@ -77,6 +90,7 @@ export const createSampleServices = (today: () => Day = () => dayOf(new Date()))
         canDelete: true,
         blockedByIds: [],
         relatedIds: [],
+        duplicateOfId: null,
         ...fields,
       }
       data.projects = [...data.projects, project]
@@ -103,6 +117,7 @@ export const createSampleServices = (today: () => Day = () => dayOf(new Date()))
         statusChanges: [],
         blockedByIds: [],
         relatedIds: [],
+        duplicateOfId: null,
       }
       data.issues = [...data.issues, issue]
       return issue
@@ -133,6 +148,14 @@ export const createSampleServices = (today: () => Day = () => dayOf(new Date()))
         }))
       }
     },
+    setDuplicateOf: async (id, otherId) => {
+      changeAny(id, () => ({ duplicateOfId: otherId }))
+      const original = [...data.issues, ...data.projects].find((one) => one.id === otherId)
+      const others = (data.comments[id] ?? []).filter((one) => one.id !== DUPLICATE)
+      data.comments[id] = original
+        ? [...others, commentWith(`Duplicate of ${original.key}`, DUPLICATE)]
+        : others
+    },
     cancel: async (id) => {
       canceled = [...canceled, id]
     },
@@ -155,16 +178,7 @@ export const createSampleServices = (today: () => Day = () => dayOf(new Date()))
       }
     },
     addComment: async (id, text) => {
-      const comment = {
-        id: crypto.randomUUID(),
-        author: me.name,
-        authorHandle: me.handle,
-        isMine: true,
-        canCheck: true,
-        at: new Date().toISOString(),
-        text,
-      }
-      data.comments[id] = [...(data.comments[id] ?? []), comment]
+      data.comments[id] = [...(data.comments[id] ?? []), commentWith(text)]
     },
     updateComment: async (id, commentId, text) => {
       data.comments[id] = changeOne(

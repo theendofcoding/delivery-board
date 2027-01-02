@@ -1,11 +1,21 @@
 /** How issues are linked to each other, and projects to each other. SPEC.md has the rules. */
 import { currentStatus, type Issue, plain, type PlannedProject, type Project } from './model.ts'
 
-export const RELATIONS = ['blocked-by', 'blocks', 'relates-to'] as const
+export const RELATIONS = [
+  'blocked-by',
+  'blocks',
+  'relates-to',
+  'duplicate-of',
+  'duplicated-by',
+] as const
 export type Relation = (typeof RELATIONS)[number]
 
 /** What an issue and a project have in common here. */
-export type Linked = Pick<Issue | Project, 'id' | 'blockedByIds' | 'relatedIds'>
+export type Linked = Pick<Issue | Project, 'id' | 'blockedByIds' | 'relatedIds' | 'duplicateOfId'>
+
+/** Whether the second one cannot go on before the first one is done, or the other way around. */
+export const isAboutWaiting = (relation: Relation): boolean =>
+  relation === 'blocked-by' || relation === 'blocks'
 
 export const isRelated = (one: Linked, other: Linked, relation: Relation): boolean => {
   switch (relation) {
@@ -18,6 +28,12 @@ export const isRelated = (one: Linked, other: Linked, relation: Relation): boole
     case 'relates-to': {
       return one.relatedIds.includes(other.id)
     }
+    case 'duplicate-of': {
+      return one.duplicateOfId === other.id
+    }
+    case 'duplicated-by': {
+      return other.duplicateOfId === one.id
+    }
   }
 }
 
@@ -27,25 +43,41 @@ export const withRelation = (ids: readonly string[], id: string, isThere: boolea
   ...(isThere ? [id] : []),
 ]
 
-/** Whether something is blocked by another one, also through others. */
-const isHeldUpBy = (one: Linked, other: Linked, all: ReadonlyMap<string, Linked>): boolean => {
+const blockersOf = ({ blockedByIds }: Linked): readonly string[] => blockedByIds
+const originalOf = ({ duplicateOfId }: Linked): readonly string[] =>
+  duplicateOfId === null ? [] : [duplicateOfId]
+
+/** Whether the ids that `next` gives lead from one to the other, also through others. */
+const doesLeadTo = (
+  one: Linked,
+  other: Linked,
+  next: (from: Linked) => readonly string[],
+  all: ReadonlyMap<string, Linked>,
+): boolean => {
   const met = new Set<string>()
-  const canReachOther = ({ blockedByIds }: Linked): boolean =>
-    blockedByIds.some((id) => {
+  const canReachOther = (from: Linked): boolean =>
+    next(from).some((id) => {
       if (id === other.id) {
         return true
       }
-      const next = all.get(id)
-      if (!next || met.has(id)) {
+      const step = all.get(id)
+      if (!step || met.has(id)) {
         return false
       }
       met.add(id)
-      return canReachOther(next)
+      return canReachOther(step)
     })
   return canReachOther(one)
 }
 
-/** Whether someone can add this relation. Two that block each other could never start. */
+/** It has one original. */
+const canBeDuplicate = (one: Linked, original: Linked, all: ReadonlyMap<string, Linked>): boolean =>
+  one.duplicateOfId === null && !doesLeadTo(original, one, originalOf, all)
+
+/**
+ * Whether someone can add this relation. Two that block each other could never start, and of two
+ * duplicates, one has to be the original.
+ */
 export const canRelate = (
   one: Linked,
   other: Linked,
@@ -57,13 +89,19 @@ export const canRelate = (
   }
   switch (relation) {
     case 'blocked-by': {
-      return !isHeldUpBy(other, one, all)
+      return !doesLeadTo(other, one, blockersOf, all)
     }
     case 'blocks': {
-      return !isHeldUpBy(one, other, all)
+      return !doesLeadTo(one, other, blockersOf, all)
     }
     case 'relates-to': {
       return true
+    }
+    case 'duplicate-of': {
+      return canBeDuplicate(one, other, all)
+    }
+    case 'duplicated-by': {
+      return canBeDuplicate(other, one, all)
     }
   }
 }
@@ -87,11 +125,12 @@ export const openBlockers = (
 
 /** What is left of the relations of one after another one was deleted. */
 export const withoutRelations = (
-  { blockedByIds, relatedIds }: Linked,
+  { blockedByIds, relatedIds, duplicateOfId }: Linked,
   id: string,
-): Pick<Linked, 'blockedByIds' | 'relatedIds'> => ({
+): Omit<Linked, 'id'> => ({
   blockedByIds: withRelation(blockedByIds, id, false),
   relatedIds: withRelation(relatedIds, id, false),
+  duplicateOfId: duplicateOfId === id ? null : duplicateOfId,
 })
 
 /** Whether someone typed the whole key or number, such as "#12". A search also finds 120 with that. */

@@ -71,6 +71,7 @@ export const planned = (
       finishedOn: null,
       blockedByIds: [],
       relatedIds: [],
+      duplicateOfId: null,
       ...project,
     },
     plan: { ...defaultPlan(id), periodId: own?.id ?? null, personIds: ['ana'], ...plan },

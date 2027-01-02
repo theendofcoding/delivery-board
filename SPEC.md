@@ -60,13 +60,15 @@ People count on an end date that is not firm too, once the work has started. So 
 
 ### Relations
 
-Two projects, or two issues, can have a relation. It lives in the tracker, and nobody has to use this. There are three kinds:
+Two projects, or two issues, can have a relation. It lives in the tracker, as well as the tracker can keep it, and nobody has to use this. There are five kinds:
 
 - **Blocked by:** the other one has to be done first.
 - **Blocks:** the same relation, seen from the other end.
 - **Relates to:** only a link, for who reads it. Both ends show it.
+- **Duplicate of:** it asks for the same work as the other one, which is the original. A duplicate has one original. Canceling it ends it in the tracker as a duplicate of that one. The tool asks nobody for a reason to cancel something.
+- **Duplicated by:** the same relation, seen from the original.
 
-Someone can add and remove each kind on the page of a project and in an issue, with an undo. Two things should never block each other, also not through others, so those that would make such a circle are not offered. Neither are finished ones, except for "relates to". Before anyone types, the list starts with those that are close: the newest open issues of the same project or, for a support issue, of support, or the projects of the same period by priority. The list says how many there are. Like the lists to add people and repositories, it shows a hundred at most, because nobody reads a longer one, and then says so and asks for more letters. The search covers all of them with every letter, by words of the title, the number, or a link that someone copied from the tracker or from this tool. The name of a repository without a word of a title or a number counts only when no title fits, because all its issues have it. That one number or link comes first, then the exact title, then words that start with what someone typed. A project and an issue can have a relation in the tracker. The tool shows it, but does not offer it. For "blocked by" and "relates to", it says how many lead to something that is not in this tool. What something blocks outside this tool shows only in the tracker.
+Someone can add and remove each kind on the page of a project and in an issue, with an undo. Two things should never block each other, also not through others, so those that would make such a circle are not offered. The same goes for duplicates. Finished ones are not offered either for "blocked by" and "blocks". Before anyone types, the list starts with those that are close: the newest open issues of the same project or, for a support issue, of support, or the projects of the same period by priority. The list says how many there are. Like the lists to add people and repositories, it shows a hundred at most, because nobody reads a longer one, and then says so and asks for more letters. The search covers all of them with every letter, by words of the title, the number, or a link that someone copied from the tracker or from this tool. The name of a repository without a word of a title or a number counts only when no title fits, because all its issues have it. That one number or link comes first, then the exact title, then words that start with what someone typed. A project and an issue can have a relation in the tracker. The tool shows it, but does not offer it. For "blocked by" and "relates to", it says how many lead to something that is not in this tool. An original can leave this tool, such as when someone cancels it. Then it has no title anymore, and someone can still remove it, without an undo. What something blocks outside this tool shows only in the tracker.
 
 What a relation does:
 
@@ -75,11 +77,11 @@ What a relation does:
   - It ends on its end date, or else when its duration and the buffer are over. Once it has started and its pace needs longer, its earliest expected finish counts. While it is not delivered, that is never before today.
   - When the tracker has a circle, there is a warning, and the schedule leaves those projects out, unless a person has set their start.
   - Nothing moves by itself. The tool warns, and a suggested schedule brings the dates in order.
-- **Between two issues, nothing else changes.** The card of an issue, and its line on the page of its project, say what still blocks it, until that is done. Its status stays what it was: Blocked is a status that a person sets, for any reason.
+- **Between two issues, "blocked by" changes nothing else.** The card of an issue, and its line on the page of its project, say what still blocks it, until that is done. Its status stays what it was: Blocked is a status that a person sets, for any reason.
 
 ## Rules
 
-1. **Every fact lives in one place.** Issues, statuses, assignees, comments, relations, and the owner and dates of a project live in the tracker. Periods, teams, durations, priorities, support turns, and who works on which project live in this tool.
+1. **Every fact lives in one place.** Issues, statuses, assignees, comments, relations, and the owner and dates of a project live in the tracker. Periods, teams, durations, priorities, support turns, and who works on which project live in this tool. So does what the tracker has no place for, such as the original of an open duplicate in GitHub.
 2. **The tool suggests, a person decides.** Anything can be set by hand. The tool warns about it, and never blocks it.
 3. **What a person has set stays.** The schedule only moves projects that it placed itself.
 4. **The same chart for every project:** finished issues against all issues, over time. The total is always visible, so growing scope is too. It appears on the day the project starts. A dashed line shows the even pace that the end date asks for.
@@ -369,7 +371,7 @@ The `Tracker` interface was checked, on paper, against Jira, Linear, and GitHub.
 - An issue and a project can be canceled, which a person can take back, and some people can delete one.
 - A project and an issue can have the address of their page in the tracker.
 - A project belongs to a source, and can have issues in others.
-- Two projects, or two issues, can have a relation: GitHub, Jira, and Linear all have "blocked by" and "relates to".
+- Two projects, or two issues, can have a relation: GitHub, Jira, and Linear all have "blocked by" and "relates to". An adapter keeps itself what its tracker cannot, and tells who works there in the best way there is.
 - In a text, "@" and a handle tag someone. GitHub reads that as it is. An adapter for Jira or Linear has to turn it into the tag of its tracker, and back.
 - People are found by a text. The adapter says what kind, such as a name, an email address, or a username. The name of someone without any work in the tracker is kept with the plan, as it was when they were added.
 
@@ -389,7 +391,7 @@ The search for a repository covers the hundred with the latest work, and leaves 
 | **In review**   | Open, in the category Started, with "review" in the status's name    | In review                                                      |
 | **Done**        | Closed                                                               | Done, which closes it                                          |
 
-Issues closed as not planned, or as duplicates, are left out. Canceling closes one as not planned, and the undo gives it back the status it had. GitHub lets only some people delete an issue, such as the admins of its repository.
+Issues closed as not planned, or as duplicates, are left out. Canceling closes one as not planned, or as a duplicate when it has an original, and the undo gives it back the status it had. GitHub lets only some people delete an issue, such as the admins of its repository.
 
 The names on the right are those that every repository has today. The tool looks for the category, and only for the word "review" in a name, so a status that a team adds or renames has a place here too. When a repository has none that fits, the move is not saved, and a message says which status is missing.
 
@@ -410,6 +412,8 @@ It looks when the page opens, when someone comes back to it, and every minute wh
 A project that someone starts in GitHub has started on that day, unless it has a start date here. Its dates are kept with the plan, because a repository does not always have date fields. Delivering a project closes its own issue in GitHub. Another day than today is only known here. An issue or a project has one person here: the first assignee. Giving it to someone else replaces all of its assignees.
 
 The relations are those that GitHub lists under "Relationships". The tool reads up to 50 of "Blocked by" and "Relates to" for each issue, and "Blocking" follows from the others. They can lead to issues that are not in this tool, and the tool leaves those alone. "Blocked by" is something else than the label `blocked`, which is the status.
+
+GitHub only says which issue is the original once the duplicate is closed. So this tool keeps that for open ones, and adds the comment that [GitHub reads to mark a duplicate](https://docs.github.com/en/issues/tracking-your-work-with-issues/administering-issues/marking-issues-or-pull-requests-as-a-duplicate), such as "Duplicate of #12". Removing the relation deletes that comment, and asks GitHub to take back its mark. A duplicate that someone marks in GitHub, and leaves open, is not one here.
 
 GitHub has no way to upload an image from its API, but its `gh` program does. So the images of a text go through a folder where that program runs, which is removed right after. An image can have up to 10 MB. In a private repository, GitHub only shows an image from an address that expires after five minutes, so this tool asks for a new one in time.
 

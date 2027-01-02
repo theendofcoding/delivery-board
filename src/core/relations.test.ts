@@ -14,6 +14,7 @@ const linked = (id: string, blockedByIds: string[] = [], relatedIds: string[] = 
   id,
   blockedByIds,
   relatedIds,
+  duplicateOfId: null,
 })
 
 describe('which relations someone can add', () => {
@@ -43,6 +44,20 @@ describe('which relations someone can add', () => {
     expect(canAdd(third, 'relates-to', second)).toBe(true)
   })
 
+  it('gives a duplicate one original, and allows no circle', () => {
+    const copy = { ...linked('4'), duplicateOfId: '1' }
+    const copies = new Map([...all, [copy.id, copy]])
+    const canLink = (one: Linked, relation: Relation, other: Linked): boolean =>
+      canRelate(one, other, relation, copies)
+    expect(isRelated(copy, first, 'duplicate-of')).toBe(true)
+    expect(isRelated(first, copy, 'duplicated-by')).toBe(true)
+    expect(canLink(copy, 'duplicate-of', second)).toBe(false)
+    expect(canLink(second, 'duplicated-by', copy)).toBe(false)
+    expect(canLink(first, 'duplicate-of', copy)).toBe(false)
+    expect(canLink(second, 'duplicate-of', copy)).toBe(true)
+    expect(canLink(first, 'duplicated-by', second)).toBe(true)
+  })
+
   it('comes to an end when the tracker has a circle', () => {
     const [one, other] = [linked('1', ['2']), linked('2', ['1'])]
     const both = new Map([one, other].map((each) => [each.id, each]))
@@ -65,6 +80,7 @@ it('counts only what still blocks an issue', () => {
     statusChanges: [],
     blockedByIds: [],
     relatedIds: [],
+    duplicateOfId: null,
     ...fields,
   })
   const blocked = issue('3', { blockedByIds: ['1', '2', 'elsewhere'] })

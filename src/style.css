@@ -1651,7 +1651,7 @@ form.inline .field {
   padding-block: 4px;
   border-top: 1px solid var(--line);
 }
-.relations li a {
+.relations li :is(a, span) {
   color: var(--ink);
   font-weight: 600;
   text-decoration: none;

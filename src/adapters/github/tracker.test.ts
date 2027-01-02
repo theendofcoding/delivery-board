@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { currentStatus } from '../../core/model.ts'
 import { isNormalizedError, noThrow } from '../../noThrow.ts'
 import { Refusal, type Tracker } from '../../ports.ts'
@@ -6,6 +6,7 @@ import type { Repository } from './sources.ts'
 import {
   type Attach,
   createGithubTracker,
+  type Duplicates,
   type History,
   type ProjectDates,
   type Send,
@@ -129,6 +130,9 @@ let permission: string
 let repos: Repository[]
 let history: History
 let dates: ProjectDates
+let duplicates: Duplicates
+/** The ones that GitHub marked as a duplicate, with their original. */
+let marked: string[]
 let time: string
 /** Whether GitHub refuses to say which statuses there are. */
 let isRefused: boolean
@@ -148,6 +152,8 @@ beforeEach(() => {
   repos = [SHOP_REPO]
   history = {}
   dates = {}
+  duplicates = {}
+  marked = []
   time = '2026-03-10T12:00:00Z'
   isRefused = false
   hasBlockedLabel = false
@@ -342,7 +348,10 @@ const answer = (name: string, variables: Record<string, unknown>): unknown => {
     return { changed: { subIssue: after } }
   }
   if (name === 'Cancel') {
-    const before = github.find(({ id }) => id === variables.id)
+    const { issueId, stateReason } = trusted<{ issueId: string; stateReason: string }>(
+      variables.input,
+    )
+    const before = github.find(({ id }) => id === issueId)
     if (!before) {
       throw new Error('Unknown issue')
     }
@@ -351,7 +360,7 @@ const answer = (name: string, variables: Record<string, unknown>): unknown => {
       status: { id: 'Not planned', name: 'Not planned', category: { name: 'Not planned' } },
       updatedAt: time,
       state: 'CLOSED',
-      stateReason: 'NOT_PLANNED',
+      stateReason,
       closedAt: time,
     }
     github = github.map((one) => (one.id === after.id ? after : one))
@@ -406,7 +415,19 @@ const answer = (name: string, variables: Record<string, unknown>): unknown => {
     }
     return { repository: { issue: { bodyHTML: descriptionPage, comments: latest } } }
   }
-  if (name === 'AddComment' || name === 'EditComment') {
+  if (name === 'Comment') {
+    const { subjectId, body } = trusted<{ subjectId: string; body: string }>(variables.input)
+    marked = [...marked, `${subjectId}: ${body}`]
+    return { addComment: { commentEdge: { node: { id: `comment ${asked.length}` } } } }
+  }
+  if (name === 'DeleteComment' || name === 'EditComment') {
+    return {}
+  }
+  if (name === 'Unmark') {
+    if (marked.length === 0) {
+      throw new Error('It is not a duplicate')
+    }
+    marked = []
     return {}
   }
   throw new Error(`Unknown question ${name}`)
@@ -435,6 +456,12 @@ const start = (): Tracker =>
       load: async () => dates,
       save: async (next) => {
         dates = next
+      },
+    },
+    duplicates: {
+      load: async () => duplicates,
+      save: async (next) => {
+        duplicates = next
       },
     },
     now: () => new Date(time),
@@ -1285,6 +1312,98 @@ it('links two issues on both sides, and takes it back from either one', async ()
   expect(names().filter((name) => name.endsWith('elate'))).toStrictEqual(['Relate', 'Unrelate'])
 })
 
+it('keeps which issue is a duplicate, and says it in a comment', async () => {
+  repos = [SHOP_REPO, API_REPO]
+  github = [project(1), issue(2, { parent: 1 }), issue(3, { parent: 1 }), project(4, { repo: API })]
+  const tracker = start()
+  await tracker.load()
+  const originals = async (): Promise<(string | null)[]> => {
+    const { projects, issues } = await tracker.load()
+    return [...projects, ...issues].map((one) => one.duplicateOfId)
+  }
+  await tracker.setDuplicateOf('10-3', '10-2')
+  await tracker.setDuplicateOf('10-3', '10-2')
+  await tracker.setDuplicateOf('10-1', '20-4')
+  expect(await originals()).toStrictEqual(['20-4', null, null, '10-2'])
+  expect(marked).toStrictEqual([
+    `id-${SHOP}-3: Duplicate of #2`,
+    `id-${SHOP}-1: Duplicate of ${API}#4`,
+  ])
+  const { commentId } = duplicates['10-3'] ?? {}
+  asked = []
+  await tracker.setDuplicateOf('10-3', null)
+  await tracker.setDuplicateOf('10-3', null)
+  expect(asked).toStrictEqual([
+    { name: 'DeleteComment', variables: { id: commentId } },
+    { name: 'Unmark', variables: { id: `id-${SHOP}-3`, of: `id-${SHOP}-2` } },
+  ])
+  // It had not marked this one, so it refuses.
+  const log = vi.spyOn(console, 'error').mockReturnValueOnce(undefined)
+  await tracker.setDuplicateOf('10-1', null)
+  expect(log).toHaveBeenCalledOnce()
+  expect(await originals()).toStrictEqual([null, null, null, null])
+})
+
+it('takes back the comment about one original before it names another one', async () => {
+  github = [project(1), issue(2, { parent: 1 }), issue(3, { parent: 1 }), issue(4, { parent: 1 })]
+  const tracker = start()
+  await tracker.load()
+  await tracker.setDuplicateOf('10-4', '10-2')
+  asked = []
+  await tracker.setDuplicateOf('10-4', '10-3')
+  expect(names()).toStrictEqual(['DeleteComment', 'Unmark', 'Comment'])
+  expect(duplicates['10-4']?.of).toBe('10-3')
+})
+
+it('closes a duplicate as one, and takes it back, when its original is not read anymore', async () => {
+  repos = [SHOP_REPO, API_REPO]
+  github = [project(1), issue(2, { parent: 1 }), project(3, { repo: API })]
+  const tracker = start()
+  await tracker.load()
+  await tracker.setDuplicateOf('10-2', '20-3')
+  repos = [SHOP_REPO]
+  expect((await tracker.load()).issues[0]?.duplicateOfId).toBe('20-3')
+  await tracker.cancel('10-2')
+  expect(asked.at(-1)?.variables).toMatchObject({
+    input: { stateReason: 'DUPLICATE', duplicateIssueId: `id-${API}-3` },
+  })
+  await tracker.restore('10-2')
+  await tracker.setDuplicateOf('10-2', null)
+  expect(asked.at(-1)).toMatchObject({ name: 'Unmark', variables: { of: `id-${API}-3` } })
+  expect(duplicates).toStrictEqual({})
+})
+
+it('keeps the duplicate that someone else saves while GitHub answers', async () => {
+  github = [project(1), issue(2, { parent: 1 })]
+  const tracker = start()
+  await tracker.load()
+  const saving = tracker.setDuplicateOf('10-2', '10-1')
+  duplicates = { '10-3': { of: '10-1', originalId: 'id', commentId: 'comment' } }
+  await saving
+  expect(Object.keys(duplicates)).toStrictEqual(['10-3', '10-2'])
+})
+
+it('closes a duplicate as one, and knows its original again after the undo', async () => {
+  github = [project(1), issue(2, { parent: 1 }), issue(3, { parent: 1 })]
+  const tracker = start()
+  await tracker.load()
+  await tracker.setDuplicateOf('10-3', '10-2')
+  await tracker.cancel('10-3')
+  expect(asked.at(-1)).toStrictEqual({
+    name: 'Cancel',
+    variables: {
+      input: {
+        issueId: `id-${SHOP}-3`,
+        stateReason: 'DUPLICATE',
+        duplicateIssueId: `id-${SHOP}-2`,
+      },
+    },
+  })
+  expect((await tracker.load()).issues.map(({ id }) => id)).toStrictEqual(['10-2'])
+  await tracker.restore('10-3')
+  expect((await tracker.load()).issues[1]?.duplicateOfId).toBe('10-2')
+})
+
 it('reads the relations of more issues than GitHub gives at once', async () => {
   const numbers = Array.from({ length: 130 }, (_, index) => index + 3)
   github = [
@@ -1308,9 +1427,11 @@ it('leaves no relation to an issue that was deleted', async () => {
   ]
   const tracker = start()
   await tracker.load()
+  await tracker.setDuplicateOf('10-3', '10-2')
   await tracker.remove('10-2')
+  expect(duplicates).toStrictEqual({})
   const [left] = (await tracker.load()).issues
-  expect([left?.id, left?.blockedByIds, left?.relatedIds]).toStrictEqual(['10-3', [], []])
+  expect(left).toMatchObject({ id: '10-3', blockedByIds: [], relatedIds: [], duplicateOfId: null })
 })
 
 it('reads everything again after GitHub refused a relation', async () => {

@@ -546,6 +546,7 @@ const relationsOf = (
   return {
     blockedByIds: before.filter(({ title }) => title === blockedBy).map((one) => one.id),
     relatedIds: related.map((one) => one.id),
+    duplicateOfId: null,
   }
 }
 
