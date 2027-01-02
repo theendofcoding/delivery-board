@@ -1,5 +1,5 @@
 /** How issues are linked to each other, and projects to each other. SPEC.md has the rules. */
-import { currentStatus, type Issue, type PlannedProject, type Project } from './model.ts'
+import { currentStatus, type Issue, plain, type PlannedProject, type Project } from './model.ts'
 
 export const RELATIONS = ['blocked-by', 'blocks', 'relates-to'] as const
 export type Relation = (typeof RELATIONS)[number]
@@ -91,8 +91,56 @@ export const withoutRelations = (
 })
 
 /** Whether someone typed the whole key or number, such as "#12". A search also finds 120 with that. */
-export const isKeyOf = (text: string, key: string): boolean => {
+const isKeyOf = (text: string, key: string): boolean => {
   const typed = text.trim().toLowerCase()
   const number = /\d+$/u.exec(key)?.[0]
   return typed === key.toLowerCase() || (number !== undefined && typed.replace('#', '') === number)
 }
+
+/**
+ * Without what a copied link can have at its end: a slash, where someone came from, and a comment. But
+ * with `?issue=`, GitHub shows another issue next to the one of the page.
+ */
+const withoutPlace = (link: string): string =>
+  link
+    .trim()
+    .toLowerCase()
+    .replace(/\/?(?:\?(?!.*issue=)[^#]*)?(?:#.*)?$/u, '')
+
+const partsOf = (text: string): string[] =>
+  text.split(/[^\p{L}\p{N}]+/u).filter((part) => part !== '')
+
+type Named = Pick<Issue | Project, 'key' | 'title' | 'url'>
+
+/** How close it is to what someone typed, or pasted. 0 is exactly that one, and `null` is not at all. */
+const distanceOf = ({ key, title, url }: Named, text: string): number | null => {
+  if (isKeyOf(text, key) || (url !== null && withoutPlace(text) === withoutPlace(url))) {
+    return 0
+  }
+  const name = plain(`${title} ${key}`)
+  const typed = plain(text)
+  if (typed.split(/\s+/u).some((word) => !name.includes(word))) {
+    return null
+  }
+  const words = partsOf(typed)
+  const isFromStart = (part: string): boolean =>
+    words.every((word) => partsOf(part).some((one) => one.startsWith(word)))
+  const fits = [
+    plain(title) === typed.trim(),
+    isFromStart(plain(title)),
+    // The key has the name of the repository, which all its issues share.
+    isFromStart(name),
+    true,
+  ]
+  return fits.indexOf(true) + 1
+}
+
+/** Those that fit what someone typed, the closest first. Equal ones keep their order. */
+export const matchesOf = <T>(all: readonly T[], text: string, named: (one: T) => Named): T[] =>
+  all
+    .flatMap((one) => {
+      const distance = distanceOf(named(one), text)
+      return distance === null ? [] : { one, distance }
+    })
+    .toSorted((first, second) => first.distance - second.distance)
+    .map(({ one }) => one)

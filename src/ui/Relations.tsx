@@ -4,7 +4,6 @@ import { type Day, formatDay } from '../core/day.ts'
 import {
   currentStatus,
   type Issue,
-  plain,
   type PlannedProject,
   type Project,
   STATUS_LABELS,
@@ -12,14 +11,15 @@ import {
 import { byPriority } from '../core/planning.ts'
 import {
   canRelate,
-  isKeyOf,
   isRelated,
+  matchesOf,
   type Relation,
   RELATIONS,
   withRelation,
 } from '../core/relations.ts'
+import { byFirstDifference } from '../core/sorting.ts'
 import { endOf, waitProblem } from '../core/waiting.ts'
-import { Finder } from './Finder.tsx'
+import { Finder, MAX_SHOWN } from './Finder.tsx'
 import { Icon } from './Icon.tsx'
 import { endDayText, Field, plural, tabFor, waitText } from './parts.tsx'
 import { focusSoon, issueHref, projectHref } from './route.ts'
@@ -164,18 +164,28 @@ const isOver = ({ of }: Item): boolean =>
 const relationsFor = (one: Item): readonly Relation[] =>
   isOver(one) ? RELATIONS.filter((each) => each === 'relates-to') : RELATIONS
 
+const hrefOf = ({ id, isIssue }: Item): string => (isIssue ? issueHref(id) : projectHref(id))
+
 /** An issue can be above the page of its project, which has the same field. */
 const fieldOf = ({ isIssue }: Item): string => (isIssue ? 'relation' : 'project-relation')
+
+/** In the same project, or for a project, in the same period. */
+const isNear = (one: Item, { planned }: Item): boolean =>
+  one.isIssue
+    ? planned.project.id === one.planned.project.id
+    : planned.period !== null && planned.period.id === one.planned.period?.id
+
+/** A guess at what someone is looking for. Projects are by priority already. */
+const byNewest = ({ of: first }: Item, { of: second }: Item): number =>
+  'createdAt' in first && 'createdAt' in second
+    ? second.createdAt.localeCompare(first.createdAt)
+    : 0
 
 /** Those to choose from: what is still open first, and what is close to it before the rest. */
 const offeredFor = (one: Item, relation: Relation, workspace: Workspace): Item[] => {
   const all = itemsOf(byPriority(workspace.projects))
   const byId = new Map(all.map((each) => [each.id, each.of]))
-  const isNear = ({ planned }: Item): boolean =>
-    one.isIssue
-      ? planned.project.id === one.planned.project.id
-      : planned.period !== null && planned.period.id === one.planned.period?.id
-  const place = (each: Item): number => (isOver(each) ? 2 : 0) + (isNear(each) ? 0 : 1)
+  const place = (each: Item): number => (isOver(each) ? 2 : 0) + (isNear(one, each) ? 0 : 1)
   return all
     .filter(
       (each) =>
@@ -183,7 +193,7 @@ const offeredFor = (one: Item, relation: Relation, workspace: Workspace): Item[]
         canRelate(one.of, each.of, relation, byId) &&
         (relation === 'relates-to' || !isOver(each)),
     )
-    .toSorted((first, second) => place(first) - place(second))
+    .toSorted(byFirstDifference((first, second) => place(first) - place(second), byNewest))
 }
 
 const AddRelation = ({
@@ -203,38 +213,42 @@ const AddRelation = ({
   const what = one.isIssue ? 'issue' : 'project'
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    const form = ref.current
+    if (!form) {
+      return
+    }
+    // A shorter list would let the page scroll back, and the field would move while someone types.
+    form.style.minHeight = `${form.offsetHeight}px`
     // The list can start below the edge of a phone.
-    ref.current?.scrollIntoView({ block: 'nearest' })
+    form.scrollIntoView({ block: 'nearest' })
   }, [])
   return (
     <div ref={ref} className="new-relation">
-      <div>
-        <Field label="Relation">
-          <select
-            name={fieldOf(one)}
-            value={relation}
-            onKeyDown={(event) => {
-              if (event.key !== 'Escape') {
-                return
-              }
+      <Field label="Relation">
+        <select
+          name={fieldOf(one)}
+          value={relation}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') {
+              return
+            }
 
-              // In a window, it would close that too.
-              event.preventDefault()
-              onDone()
-            }}
-            onChange={(event) => {
-              setChosen(RELATIONS.find((each) => each === event.target.value) ?? relation)
-            }}
-          >
-            {relations.map((each) => (
-              <option key={each} value={each}>
-                {LABELS[each]}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <small>{HINTS[what][relation]}</small>
-      </div>
+            // In a window, it would close that too.
+            event.preventDefault()
+            onDone()
+          }}
+          onChange={(event) => {
+            setChosen(RELATIONS.find((each) => each === event.target.value) ?? relation)
+          }}
+        >
+          {relations.map((each) => (
+            <option key={each} value={each}>
+              {LABELS[each]}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <small className="hint">{HINTS[what][relation]}</small>
       {offered.length === 0 ? (
         <p>There is no other {what} to choose.</p>
       ) : (
@@ -243,31 +257,29 @@ const AddRelation = ({
           key={relation}
           label={one.isIssue ? 'Issue' : 'Project'}
           name="related"
-          placeholder="Title or number"
+          placeholder="Title, number, or link"
           things={one.isIssue ? 'Issues' : 'Projects'}
           suggested={offered}
-          suggestedTitle="Choose one, or type to search"
+          suggestedTitle={
+            offered.length > MAX_SHOWN
+              ? `${MAX_SHOWN} of ${plural(offered.length, what)}. Type to search all of them.`
+              : 'Choose one, or type to search'
+          }
           onEscape={onDone}
-          find={async (text) => {
-            const words = plain(text).split(' ')
-            const isExact = ({ of }: Item): boolean => isKeyOf(text, of.key)
-            return offered
-              .filter(({ of }) => {
-                const name = plain(`${of.title} ${of.key}`)
-                return words.every((word) => name.includes(word))
-              })
-              .toSorted((first, second) => Number(isExact(second)) - Number(isExact(first)))
+          findHere={(text) => {
+            // The link of its page here, which starts with the address of this tool.
+            const linked = offered.find((each) => text.trim().endsWith(hrefOf(each)))
+            return linked ? [linked] : matchesOf(offered, text, ({ of }) => of)
           }}
           show={(each) => ({
             name: each.of.title,
-            detail: one.isIssue ? `${each.of.key} · ${each.planned.project.title}` : each.of.key,
-            note: stateText(each, relation, workspace),
+            detail: one.isIssue && !isNear(one, each) ? each.planned.project.title : null,
+            note: `${each.of.key} · ${stateText(each, relation, workspace)}`,
           })}
           countText={(count) => plural(count, what)}
           nobodyText={(text) =>
-            `No ${what} to choose matches “${text}”. One that is ${relation === 'relates-to' ? 'there already' : 'there already, is finished, or would make a circle'} is not in this list.`
+            `No ${what} to choose matches “${text}”. The list has only ${what}s in this tool, without those that ${relation === 'relates-to' ? 'are there already' : 'are there already, are finished, or would make the two wait for each other'}.`
           }
-          failedText="The search did not work."
           onAdd={(other) => {
             save({ one, other, relation }, true, workspace)
             onDone()
@@ -334,9 +346,7 @@ export const Relations = ({
           <ul>
             {others.map((other) => (
               <li key={other.id}>
-                <a href={other.isIssue ? issueHref(other.id) : projectHref(other.id)}>
-                  {other.of.title}
-                </a>
+                <a href={hrefOf(other)}>{other.of.title}</a>
                 <small>
                   {other.isIssue && `${other.of.key} · `}
                   {stateText(other, relation, workspace)}

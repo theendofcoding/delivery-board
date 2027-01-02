@@ -1138,6 +1138,7 @@ ol .time-row .what {
 }
 .found > p {
   padding: 10px 14px;
+  overflow-wrap: anywhere;
   color: var(--soft);
   font-size: 14px;
 }
@@ -1265,6 +1266,9 @@ button:is(.tag, .author):hover {
   grid-column: 1 / -1;
   overflow-wrap: anywhere;
   font-weight: 400;
+}
+.found button > b {
+  font-weight: 600;
 }
 .found button .note {
   grid-area: 1 / 2;
@@ -1658,26 +1662,31 @@ form.inline .field {
 }
 .new-relation {
   display: grid;
-  gap: 10px 12px;
+  align-content: start;
+  gap: 4px 12px;
   /* Its heading, with the button to cancel, stays in sight above it. */
   scroll-margin-top: 56px;
 }
-.new-relation small {
-  display: block;
-  margin-top: 4px;
+.new-relation .hint {
+  margin-bottom: 8px;
 }
-.new-relation .found small {
-  margin: 0;
-}
-.new-relation .finder {
-  margin: 0;
-  max-width: none;
+/* The list is as wide as the whole form, so that a title fits on one line. */
+.new-relation :is(.finder, .find) {
+  display: contents;
 }
 /* Above the page, it would be cut off at the bottom of a window. */
 .new-relation .found {
   position: static;
+  /* The window scrolls already. */
+  max-height: none;
   margin-top: 4px;
   box-shadow: none;
+}
+.new-relation .found button > b {
+  grid-column: 1 / -1;
+}
+.new-relation .found button .note {
+  grid-area: auto;
 }
 @container (min-width: 460px) {
   .relations li {
@@ -1689,7 +1698,24 @@ form.inline .field {
   }
   .new-relation {
     grid-template-columns: 170px minmax(0, 1fr);
-    align-items: start;
+  }
+  .new-relation > .field {
+    grid-row: span 2;
+  }
+  .new-relation :is(.hint, .found) {
+    grid-column: 1 / -1;
+  }
+  .new-relation .hint {
+    grid-row: 3;
+    margin-bottom: 0;
+  }
+}
+@container (min-width: 560px) {
+  .new-relation .found button > b {
+    grid-column: 1;
+  }
+  .new-relation .found button .note {
+    grid-area: 1 / 2;
   }
 }
 .whose .choices {

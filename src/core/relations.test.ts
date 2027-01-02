@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { Issue } from './model.ts'
 import {
   canRelate,
-  isKeyOf,
   isRelated,
   type Linked,
+  matchesOf,
   openBlockers,
   type Relation,
 } from './relations.ts'
@@ -79,9 +79,55 @@ it('counts only what still blocks an issue', () => {
   expect(openBlockers(own, projects).map(({ id }) => id)).toStrictEqual([ids[0], '1', ids[1]])
 })
 
-it('knows a whole number from a part of one', () => {
-  const keys = ['shop#120', 'shop#12', 'SHOP-12']
-  expect(keys.map((key) => isKeyOf('#12', key))).toStrictEqual([false, true, true])
-  expect(keys.map((key) => isKeyOf('12 ', key))).toStrictEqual([false, true, true])
-  expect(keys.map((key) => isKeyOf('shop-12', key))).toStrictEqual([false, false, true])
+/** The keys of what someone finds, in the order of the list. */
+const keysFor = (text: string, ...all: [key: string, title: string, url?: string][]): string[] =>
+  matchesOf(all, text, ([key, title, url = null]) => ({ key, title, url })).map(([key]) => key)
+
+it('finds the one with the number that someone typed before those that only contain it', () => {
+  const all: [string, string][] = [
+    ['shop#1120', 'Add a cart'],
+    ['shop#120', 'Pay by card'],
+    ['shop#12', 'Ship 12 orders'],
+  ]
+  expect(keysFor('#12', ...all)).toStrictEqual(['shop#12', 'shop#120'])
+  expect(keysFor('12 ', ...all)).toStrictEqual(['shop#12', 'shop#120', 'shop#1120'])
+  expect(keysFor('SHOP#12', ...all)[0]).toBe('shop#12')
+})
+
+it('finds words by their start first, in any order and without accents', () => {
+  const all: [string, string][] = [
+    ['a-1', 'Meeting rooms'],
+    ['a-2', 'Résumé for the internal page'],
+    ['a-3', 'Invite a team'],
+  ]
+  expect(keysFor('in', ...all)).toStrictEqual(['a-2', 'a-3', 'a-1'])
+  expect(keysFor('page  resume', ...all)).toStrictEqual(['a-2'])
+  expect(keysFor('page cart', ...all)).toStrictEqual([])
+})
+
+it('finds a word in a title before the same one in the name of a repository', () => {
+  expect(
+    keysFor('app', ['web-app#1', 'Pay by card'], ['web-app#2', 'Rename the app']),
+  ).toStrictEqual(['web-app#2', 'web-app#1'])
+})
+
+it('finds the one with exactly that title first', () => {
+  expect(keysFor('Export', ['a-1', 'Export a report'], ['a-2', 'Export'])).toStrictEqual([
+    'a-2',
+    'a-1',
+  ])
+})
+
+it('finds the one that a link leads to', () => {
+  const url = 'https://github.com/ana/shop/issues/12'
+  const all: [string, string, string?][] = [
+    ['shop#120', 'Pay by card', `${url}0`],
+    ['shop#12', 'Ship orders', url],
+    ['shop#13', 'Print labels'],
+  ]
+  for (const text of [url, `${url}/`, `${url}#issuecomment-5`, `${url}?from=mail#issuecomment-5`]) {
+    expect(keysFor(text, ...all)).toStrictEqual(['shop#12'])
+  }
+  // GitHub shows a second issue next to the first one this way.
+  expect(keysFor(`${url}?issue=ana%7Cshop%7C13`, ...all)).toStrictEqual([])
 })

@@ -1,4 +1,4 @@
-/** Finds things in the tracker by a text, and adds them one after the other. */
+/** Finds things by a text, in the tracker or in what is here already, and adds them one after the other. */
 import {
   type FocusEvent,
   type KeyboardEvent,
@@ -12,8 +12,8 @@ import { tabFor } from './parts.tsx'
 import { elementWithId } from './route.ts'
 
 /** A longer list is quicker to narrow down than to read. */
-const MAX_SHOWN = 8
-/** Someone who types does not need an answer to every letter. */
+export const MAX_SHOWN = 8
+/** The tracker does not have to answer to every letter. */
 const PAUSE_MS = 200
 
 /** How one of them looks in the list. */
@@ -33,12 +33,13 @@ export const Finder = <T extends { id: string }>({
   suggested,
   suggestedTitle,
   find,
+  findHere,
   show,
   isAdded = isNever,
   countText,
   nobodyText,
   help,
-  failedText,
+  failedText = '',
   onEscape: leave,
   onAdd,
 }: {
@@ -50,7 +51,6 @@ export const Finder = <T extends { id: string }>({
   /** What to offer before someone types. `null` while that is not known yet. */
   suggested: readonly T[] | 'failed' | null
   suggestedTitle: string
-  find: (text: string) => Promise<T[]>
   show: (one: T) => Option
   /** Whether it is there already, so that nobody can add it again. */
   isAdded?: (one: T) => boolean
@@ -58,18 +58,21 @@ export const Finder = <T extends { id: string }>({
   nobodyText: (text: string) => string
   /** Where to go when nothing matches. */
   help?: readonly { text: string; href: string }[]
-  failedText: string
   /**
    * For a list that is part of the page, which stays open: closing it would move what someone is about
    * to click.
    */
   onEscape?: () => void
   onAdd: (one: T) => void
-}): ReactElement => {
+} & (
+  | { find: (text: string) => Promise<T[]>; failedText: string; findHere?: undefined }
+  /** For what is here already: the answer comes with every letter, and cannot fail. */
+  | { findHere: (text: string) => T[]; find?: undefined; failedText?: undefined }
+)): ReactElement => {
   type Answer = { text: string; found: T[] | 'failed' }
   const id = useId()
   const [text, setText] = useState('')
-  const [answer, setAnswer] = useState<Answer | null>(null)
+  const [latest, setLatest] = useState<Answer | null>(null)
   const [isOpenNow, setIsOpenNow] = useState(false)
   const isOpen = leave !== undefined || isOpenNow
   /** Nothing, until someone types or uses the arrow keys: Enter must not add a stranger. */
@@ -80,6 +83,7 @@ export const Finder = <T extends { id: string }>({
   const pauseRef = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   const asked = text.trim()
+  const answer = findHere && asked !== '' ? { text: asked, found: findHere(asked) } : latest
   const isAnswered = asked === '' ? suggested !== null : answer?.text === asked
   const found = (asked === '' ? suggested : answer?.found) ?? []
   const all = found === 'failed' || !isAnswered ? [] : found
@@ -89,13 +93,13 @@ export const Finder = <T extends { id: string }>({
     .slice(0, MAX_SHOWN)
 
   const ask = async (question: string): Promise<void> => {
-    const latest = await noThrow(async () => find(question))
-    if (isNormalizedError(latest)) {
-      console.error(latest.cause)
+    const result = await noThrow(async () => find?.(question) ?? [])
+    if (isNormalizedError(result)) {
+      console.error(result.cause)
     }
     // A slow answer to an earlier question would replace the one that counts.
     if (askedRef.current === question) {
-      setAnswer({ text: question, found: isNormalizedError(latest) ? 'failed' : latest })
+      setLatest({ text: question, found: isNormalizedError(result) ? 'failed' : result })
     }
   }
   const search = (typed: string): void => {
@@ -105,7 +109,7 @@ export const Finder = <T extends { id: string }>({
     const next = typed.trim()
     setActive(next === '' ? -1 : 0)
     askedRef.current = next
-    if (next === '') {
+    if (next === '' || !find) {
       return
     }
     pauseRef.current = setTimeout(() => void ask(next), PAUSE_MS)
@@ -144,7 +148,7 @@ export const Finder = <T extends { id: string }>({
     if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
       event.preventDefault()
       if (found === 'failed' && asked !== '') {
-        setAnswer(null)
+        setLatest(null)
         search(text)
       } else if (isOpen) {
         add(shown[active])

@@ -1566,7 +1566,7 @@ it('folds a long description on the page of a project, and not in an issue', asy
 const relate = async (user: UserEvent, relation: string, title: string): Promise<void> => {
   await user.click(screen.getByRole('button', { name: 'Add relation' }))
   await user.selectOptions(screen.getByRole('combobox', { name: 'Relation' }), relation)
-  await user.click(screen.getByRole('combobox', { name: /^(Issue|Project)$/u }))
+  await user.type(screen.getByRole('combobox', { name: /^(Issue|Project)$/u }), title)
   await user.click(
     within(screen.getByRole('listbox')).getByRole('option', { name: new RegExp(`^${title}`, 'u') }),
   )
@@ -1685,7 +1685,7 @@ it('offers nothing that would make a circle, and nothing that is over', async ()
     const field = screen.getByRole('combobox', { name: 'Project' })
     await user.clear(field)
     await user.type(field, text)
-    await screen.findByText(new RegExp(String.raw`found$|“${text}”\.( One that is|$)`, 'u'), {
+    await screen.findByText(new RegExp(String.raw`found$|“${text}”\.( The list has|$)`, 'u'), {
       selector: '[role=status]',
     })
     return within(screen.getByRole('listbox')).queryAllByRole('option').length
@@ -1696,6 +1696,54 @@ it('offers nothing that would make a circle, and nothing that is over', async ()
   expect(await offered('Relates to', 'New billing emails')).toBe(1)
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(screen.queryByRole('combobox', { name: 'Relation' })).toBeNull()
+})
+
+it('says how many issues there are, and finds one from another project by its link', async () => {
+  const load = services.tracker.load
+  const urlOf = (id: string): string => `https://example.com/issues/${id}`
+  services.tracker.load = async () => {
+    const all = await load()
+    // The last one in the tracker is the newest.
+    const createdAt = (index: number): string =>
+      `2026-01-01T09:00:00.${String(index).padStart(3, '0')}Z`
+    return {
+      ...all,
+      issues: all.issues.map((one, index) => ({
+        ...one,
+        url: urlOf(one.id),
+        createdAt: createdAt(index),
+      })),
+    }
+  }
+  const { issues } = await services.tracker.load()
+  const [one, other] = ['Update the help page', 'Suggest a spelling']
+  const { id = '', projectId } = issues.find(({ title }) => title === one) ?? {}
+  const { id: otherId = '', key = '' } = issues.find(({ title }) => title === other) ?? {}
+  const user = await open(issueHref(id), one)
+  await user.click(screen.getByRole('button', { name: 'Add relation' }))
+  const list = within(screen.getByRole('listbox'))
+  screen.getByText(/^8 of \d{2,} issues\. Type to search all of them\.$/u)
+  // The newest ones of its own project come first.
+  const near = issues
+    .filter((each) => each.projectId === projectId && each.id !== id)
+    .filter(({ statusChanges }) => statusChanges.at(-1)?.to !== 'done')
+    .toReversed()
+  expect(near.length).toBeGreaterThan(1)
+  for (const [index, { title }] of near.slice(0, 8).entries()) {
+    expect(list.getAllByRole('option')[index]?.textContent).toContain(title)
+  }
+  await user.click(screen.getByRole('combobox', { name: 'Issue' }))
+  await user.paste(`https://plan.example.com/${issueHref(otherId)}`)
+  screen.getByText('1 issue found')
+  await user.clear(screen.getByRole('combobox', { name: 'Issue' }))
+  await user.paste(`${urlOf(otherId)}#comment-3`)
+  // At once, without a pause.
+  screen.getByText('1 issue found')
+  expect(list.getByRole('option').textContent).toMatch(
+    new RegExp(`^${other}Search that forgives typos${key} · `, 'u'),
+  )
+  await user.keyboard('{Enter}')
+  await screen.findByText(`“${one}” is now blocked by “${other}”.`)
 })
 
 it('offers only a link for something that is over', async () => {
