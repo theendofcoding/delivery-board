@@ -1121,14 +1121,7 @@ ol .time-row .what {
   gap: 4px;
   max-width: 460px;
 }
-.find {
-  position: relative;
-}
 .found {
-  position: absolute;
-  z-index: 10;
-  inset-inline: 0;
-  top: calc(100% + 4px);
   max-height: 380px;
   overflow: auto;
   border: 1px solid var(--line);
@@ -1155,14 +1148,16 @@ ol .time-row .what {
   background: none;
   text-align: start;
 }
-.tag-list {
-  position: fixed;
+.found[popover] {
   inset: auto;
-  width: min(280px, calc(100vw - 16px));
-  max-height: 264px;
   margin: 0;
   padding: 0;
   color: inherit;
+  overscroll-behavior: contain;
+}
+.tag-list {
+  width: min(280px, calc(100vw - 16px));
+  max-height: 264px;
 }
 .tag-list button:first-child {
   border-top: 0;
@@ -1662,31 +1657,16 @@ form.inline .field {
 }
 .new-relation {
   display: grid;
-  align-content: start;
   gap: 4px 12px;
-  /* Its heading, with the button to cancel, stays in sight above it. */
-  scroll-margin-top: 56px;
+  /* Its heading, with the button to cancel, stays in sight above it, and its list has room below. */
+  scroll-margin-block: 56px 250px;
 }
 .new-relation .hint {
   margin-bottom: 8px;
 }
-/* The list is as wide as the whole form, so that a title fits on one line. */
-.new-relation :is(.finder, .find) {
-  display: contents;
-}
-/* Above the page, it would be cut off at the bottom of a window. */
-.new-relation .found {
-  position: static;
-  /* The window scrolls already. */
-  max-height: none;
-  margin-top: 4px;
-  box-shadow: none;
-}
-.new-relation .found button > b {
-  grid-column: 1 / -1;
-}
-.new-relation .found button .note {
-  grid-area: auto;
+.new-relation .finder {
+  margin: 0;
+  max-width: none;
 }
 @container (min-width: 460px) {
   .relations li {
@@ -1699,23 +1679,12 @@ form.inline .field {
   .new-relation {
     grid-template-columns: 170px minmax(0, 1fr);
   }
-  .new-relation > .field {
-    grid-row: span 2;
-  }
-  .new-relation :is(.hint, .found) {
-    grid-column: 1 / -1;
+  .new-relation .finder {
+    grid-area: 1 / 2;
   }
   .new-relation .hint {
-    grid-row: 3;
-    margin-bottom: 0;
-  }
-}
-@container (min-width: 560px) {
-  .new-relation .found button > b {
-    grid-column: 1;
-  }
-  .new-relation .found button .note {
-    grid-area: 1 / 2;
+    grid-area: 2 / 1 / auto / -1;
+    margin: 0;
   }
 }
 .whose .choices {
@@ -1741,7 +1710,8 @@ form.inline .field {
   flex: none;
 }
 .choices > .found {
-  inset-inline: 0 auto;
+  position: absolute;
+  inset: calc(100% + 4px) auto auto 0;
   z-index: 10;
   width: max-content;
   min-width: 100%;

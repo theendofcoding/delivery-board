@@ -213,14 +213,8 @@ const AddRelation = ({
   const what = one.isIssue ? 'issue' : 'project'
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const form = ref.current
-    if (!form) {
-      return
-    }
-    // A shorter list would let the page scroll back, and the field would move while someone types.
-    form.style.minHeight = `${form.offsetHeight}px`
-    // The list can start below the edge of a phone.
-    form.scrollIntoView({ block: 'nearest' })
+    // It can start below the edge of a phone.
+    ref.current?.scrollIntoView({ block: 'nearest' })
   }, [])
   return (
     <div ref={ref} className="new-relation">
@@ -253,8 +247,6 @@ const AddRelation = ({
         <p>There is no other {what} to choose.</p>
       ) : (
         <Finder
-          // What someone can choose depends on it.
-          key={relation}
           label={one.isIssue ? 'Issue' : 'Project'}
           name="related"
           placeholder="Title, number, or link"
@@ -265,7 +257,7 @@ const AddRelation = ({
               ? `${MAX_SHOWN} of ${plural(offered.length, what)}. Type to search all of them.`
               : 'Choose one, or type to search'
           }
-          onEscape={onDone}
+          onCancel={onDone}
           findHere={(text) => {
             // The link of its page here, which starts with the address of this tool.
             const linked = offered.find((each) => text.trim().endsWith(hrefOf(each)))
@@ -273,8 +265,11 @@ const AddRelation = ({
           }}
           show={(each) => ({
             name: each.of.title,
-            detail: one.isIssue && !isNear(one, each) ? each.planned.project.title : null,
-            note: `${each.of.key} · ${stateText(each, relation, workspace)}`,
+            detail: [
+              each.of.key,
+              stateText(each, relation, workspace),
+              ...(one.isIssue && !isNear(one, each) ? [each.planned.project.title] : []),
+            ].join(' · '),
           })}
           countText={(count) => plural(count, what)}
           nobodyText={(text) =>

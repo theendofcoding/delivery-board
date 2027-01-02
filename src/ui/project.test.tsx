@@ -1721,6 +1721,7 @@ it('says how many issues there are, and finds one from another project by its li
   const { id: otherId = '', key = '' } = issues.find(({ title }) => title === other) ?? {}
   const user = await open(issueHref(id), one)
   await user.click(screen.getByRole('button', { name: 'Add relation' }))
+  await user.click(screen.getByRole('combobox', { name: 'Issue' }))
   const list = within(screen.getByRole('listbox'))
   screen.getByText(/^8 of \d{2,} issues\. Type to search all of them\.$/u)
   // The newest ones of its own project come first.
@@ -1732,7 +1733,6 @@ it('says how many issues there are, and finds one from another project by its li
   for (const [index, { title }] of near.slice(0, 8).entries()) {
     expect(list.getAllByRole('option')[index]?.textContent).toContain(title)
   }
-  await user.click(screen.getByRole('combobox', { name: 'Issue' }))
   await user.paste(`https://plan.example.com/${issueHref(otherId)}`)
   screen.getByText('1 issue found')
   await user.clear(screen.getByRole('combobox', { name: 'Issue' }))
@@ -1740,7 +1740,7 @@ it('says how many issues there are, and finds one from another project by its li
   // At once, without a pause.
   screen.getByText('1 issue found')
   expect(list.getByRole('option').textContent).toMatch(
-    new RegExp(`^${other}Search that forgives typos${key} · `, 'u'),
+    new RegExp(`^${other}${key} · .* · Search that forgives typos$`, 'u'),
   )
   await user.keyboard('{Enter}')
   await screen.findByText(`“${one}” is now blocked by “${other}”.`)
@@ -1769,9 +1769,9 @@ it('says so when there is nothing to choose', async () => {
   expect(screen.queryByRole('combobox', { name: 'Project' })).toBeNull()
 })
 
-it('keeps the list of a new relation open until someone is done with it', async () => {
+it('closes the list of a new relation first, and then the form', async () => {
   const { issues, project } = await projectCalled('Security audit export')
-  const [issue] = issues
+  const issue = issues.find(({ title }) => title === 'Test the export with a full year of data')
   const user = await open(projectHref(project.id), project.title)
   await user.click(screen.getByRole('button', { name: 'Add relation' }))
   globalThis.location.hash = issueHref(issue?.id ?? '')
@@ -1782,12 +1782,44 @@ it('keeps the list of a new relation open until someone is done with it', async 
   await waitFor(() => {
     expect(document.activeElement).toBe(choice)
   })
-  await user.click(dialog.getByRole('combobox', { name: 'Issue' }))
-  await user.click(dialog.getByRole('heading', { name: 'Comments' }))
+  // It covers what is below, so it only opens for who needs it.
+  expect(dialog.queryByRole('listbox')).toBeNull()
+  const field = dialog.getByRole('combobox', { name: 'Issue' })
+  const active = (): string | undefined =>
+    within(dialog.getByRole('listbox')).queryByRole('option', { selected: true })?.textContent
+  await user.click(field)
+  await user.keyboard('{ArrowDown}{ArrowDown}')
+  expect(active()).toBeDefined()
+  await user.selectOptions(choice, 'Relates to')
+  await user.click(field)
+  // The list has others now, so Enter would add one that nobody chose.
   dialog.getByRole('listbox')
-  choice.focus()
+  expect(active()).toBeUndefined()
+  await user.selectOptions(choice, 'Blocked by')
+  await user.type(field, 'export')
+  // Without this, a browser does not show it at all.
+  const list = dialog.getByRole('listbox').parentElement
+  expect(vi.mocked(HTMLElement.prototype).showPopover.mock.contexts).toContain(list)
+  // Enter takes the first one, so the list starts at its top with every letter, and when it opens.
+  const scrolled = (): void => {
+    list?.scrollTo({ top: 150 })
+    expect(list?.scrollTop).toBe(150)
+  }
+  scrolled()
+  await user.type(field, 's{Backspace}')
+  expect(list?.scrollTop).toBe(0)
+  scrolled()
+  await user.selectOptions(choice, 'Relates to')
+  expect(dialog.queryByRole('listbox')).toBeNull()
+  // What someone typed is still there for the other relation.
+  await user.click(field)
+  dialog.getByRole('listbox')
+  expect(list?.scrollTop).toBe(0)
+  expect(field).toHaveProperty('value', 'export')
   await user.keyboard('{Escape}')
   expect(dialog.queryByRole('listbox')).toBeNull()
+  await user.keyboard('{Escape}')
+  expect(dialog.queryByRole('combobox', { name: 'Issue' })).toBeNull()
   // Only the form is gone.
   dialog.getByRole('button', { name: 'Add relation' })
 })

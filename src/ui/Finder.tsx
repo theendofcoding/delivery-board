@@ -4,10 +4,12 @@ import {
   type KeyboardEvent,
   type ReactElement,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
 import { isNormalizedError, noThrow } from '../noThrow.ts'
+import { keepNear } from './listPlace.ts'
 import { tabFor } from './parts.tsx'
 import { elementWithId } from './route.ts'
 
@@ -40,7 +42,7 @@ export const Finder = <T extends { id: string }>({
   nobodyText,
   help,
   failedText = '',
-  onEscape: leave,
+  onCancel,
   onAdd,
 }: {
   label: string
@@ -58,11 +60,8 @@ export const Finder = <T extends { id: string }>({
   nobodyText: (text: string) => string
   /** Where to go when nothing matches. */
   help?: readonly { text: string; href: string }[]
-  /**
-   * For a list that is part of the page, which stays open: closing it would move what someone is about
-   * to click.
-   */
-  onEscape?: () => void
+  /** For a field that someone can close: Escape does it once the list is closed. */
+  onCancel?: () => void
   onAdd: (one: T) => void
 } & (
   | { find: (text: string) => Promise<T[]>; failedText: string; findHere?: undefined }
@@ -73,12 +72,13 @@ export const Finder = <T extends { id: string }>({
   const id = useId()
   const [text, setText] = useState('')
   const [latest, setLatest] = useState<Answer | null>(null)
-  const [isOpenNow, setIsOpenNow] = useState(false)
-  const isOpen = leave !== undefined || isOpenNow
+  const [isOpen, setIsOpen] = useState(false)
   /** Nothing, until someone types or uses the arrow keys: Enter must not add a stranger. */
   const [active, setActive] = useState(-1)
   const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const sideRef = useRef({ isAbove: false })
   const askedRef = useRef('')
   const pauseRef = useRef<ReturnType<typeof setTimeout>>(undefined)
 
@@ -104,7 +104,11 @@ export const Finder = <T extends { id: string }>({
   }
   const search = (typed: string): void => {
     setText(typed)
-    setIsOpenNow(true)
+    setIsOpen(true)
+    // Enter takes the first one, so that has to be in sight.
+    if (listRef.current) {
+      listRef.current.scrollTop = 0
+    }
     clearTimeout(pauseRef.current)
     const next = typed.trim()
     setActive(next === '' ? -1 : 0)
@@ -122,14 +126,20 @@ export const Finder = <T extends { id: string }>({
     search('')
     inputRef.current?.focus()
     // It would cover what was just added.
-    setIsOpenNow(false)
+    setIsOpen(false)
     onAdd(one)
+  }
+
+  const close = (): void => {
+    setIsOpen(false)
+    // The list can have others when it opens again.
+    setActive(asked === '' ? -1 : 0)
   }
 
   /** The keyboard can go on to the link in the list. */
   const onLeave = ({ relatedTarget }: FocusEvent): void => {
     if (ref.current?.contains(relatedTarget) !== true) {
-      setIsOpenNow(false)
+      close()
     }
   }
   const onEscape = (event: KeyboardEvent): void => {
@@ -139,8 +149,10 @@ export const Finder = <T extends { id: string }>({
     // A search field would empty itself too.
     event.preventDefault()
     inputRef.current?.focus()
-    setIsOpenNow(false)
-    leave?.()
+    close()
+    if (!isListed) {
+      onCancel?.()
+    }
   }
   const onKeyDown = (event: KeyboardEvent): void => {
     onEscape(event)
@@ -161,7 +173,7 @@ export const Finder = <T extends { id: string }>({
     }
     event.preventDefault()
     if (!isOpen) {
-      setIsOpenNow(true)
+      setIsOpen(true)
     } else if (shown.length > 0) {
       const next = active === -1 && step === -1 ? shown.length - 1 : active + step
       const place = (next + shown.length) % shown.length
@@ -189,6 +201,28 @@ export const Finder = <T extends { id: string }>({
   })()
   const isListed = isOpen && (shown.length > 0 || status !== '')
   const hasActive = isListed && active >= 0 && active < shown.length
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!isListed || !list) {
+      return
+    }
+    sideRef.current.isAbove = false
+    // Above everything, because a dialog would cut it off.
+    list.showPopover()
+    // A browser remembers how far someone scrolled it before.
+    list.scrollTop = 0
+    return () => {
+      list.hidePopover()
+    }
+  }, [isListed])
+  const shownIds = shown.map((one) => one.id).join(' ')
+  useLayoutEffect(() => {
+    const [list, input] = [listRef.current, inputRef.current]
+    return isListed && list && input
+      ? keepNear(list, () => input.getBoundingClientRect(), sideRef.current)
+      : undefined
+    // Other lines, or another text above them, can have another height.
+  }, [isListed, shownIds, status])
   const isNobody = isAnswered && found !== 'failed' && asked !== '' && shown.length === 0
 
   return (
@@ -196,7 +230,7 @@ export const Finder = <T extends { id: string }>({
       <label className="field" htmlFor={id}>
         <span>{label}</span>
       </label>
-      <div className="find" ref={ref}>
+      <div ref={ref}>
         <input
           ref={inputRef}
           id={id}
@@ -215,15 +249,26 @@ export const Finder = <T extends { id: string }>({
             search(event.target.value)
           }}
           onFocus={() => {
-            setIsOpenNow(true)
+            setIsOpen(true)
           }}
           onClick={() => {
-            setIsOpenNow(true)
+            setIsOpen(true)
           }}
           onBlur={onLeave}
           onKeyDown={onKeyDown}
         />
-        <div className="found" hidden={!isListed}>
+        <div
+          ref={listRef}
+          popover="manual"
+          className="found"
+          hidden={!isListed}
+          role="presentation"
+          tabIndex={-1}
+          onMouseDown={(event) => {
+            // Keeps the focus in the field, also for the scrollbar.
+            event.preventDefault()
+          }}
+        >
           <p role="status">{isListed ? status : ''}</p>
           <div id={`${id}-list`} role="listbox" aria-label={things}>
             {isAnswered &&
@@ -238,10 +283,6 @@ export const Finder = <T extends { id: string }>({
                     role="option"
                     aria-selected={index === active}
                     aria-disabled={isAdded(one)}
-                    onPointerDown={(event) => {
-                      // Keeps the focus in the field, for the next one.
-                      event.preventDefault()
-                    }}
                     onPointerMove={() => {
                       setActive(index)
                     }}
@@ -265,10 +306,6 @@ export const Finder = <T extends { id: string }>({
                 {...tabFor(href)}
                 onBlur={onLeave}
                 onKeyDown={onEscape}
-                onPointerDown={(event) => {
-                  // Without the focus, the list would close before the click.
-                  event.preventDefault()
-                }}
               >
                 {title}
               </a>
