@@ -1566,7 +1566,8 @@ it('folds a long description on the page of a project, and not in an issue', asy
 const relate = async (user: UserEvent, relation: string, title: string): Promise<void> => {
   await user.click(screen.getByRole('button', { name: 'Add relation' }))
   await user.selectOptions(screen.getByRole('combobox', { name: 'Relation' }), relation)
-  await user.type(screen.getByRole('combobox', { name: /^(Issue|Project)$/u }), title)
+  // An issue has another field called Project.
+  await user.type(screen.getByPlaceholderText('Title, number, or link'), title)
   await user.click(
     within(screen.getByRole('listbox')).getByRole('option', { name: new RegExp(`^${title}`, 'u') }),
   )
@@ -1784,6 +1785,18 @@ it('shows a hundred at most, and says how to find the others', async () => {
   screen.getByText('100 issues found')
   await user.type(field, ' 150')
   screen.getByText('1 issue found')
+})
+
+it('offers a support issue the others of support first', async () => {
+  const title = 'Invoice shows the old company name'
+  const { issues } = await services.tracker.load()
+  const user = await open(issueHref(issues.find((one) => one.title === title)?.id ?? ''), title)
+  await user.click(screen.getByRole('button', { name: 'Add relation' }))
+  await user.click(screen.getByRole('combobox', { name: 'Issue' }))
+  const first = within(screen.getByRole('listbox')).getAllByRole('option').slice(0, 4)
+  // Only the last one says where it is, because that is somewhere else.
+  const parts = first.map((one) => one.querySelector('small')?.textContent.split(' · ').length)
+  expect(parts).toStrictEqual([2, 2, 2, 3])
 })
 
 it('offers only a link for something that is over', async () => {

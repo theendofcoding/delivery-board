@@ -21,7 +21,7 @@ import { byFirstDifference } from '../core/sorting.ts'
 import { endOf, waitProblem } from '../core/waiting.ts'
 import { Finder } from './Finder.tsx'
 import { Icon } from './Icon.tsx'
-import { endDayText, Field, plural, tabFor, waitText } from './parts.tsx'
+import { endDayText, Field, plural, SUPPORT, tabFor, waitText } from './parts.tsx'
 import { focusSoon, issueHref, projectHref } from './route.ts'
 import type { Workspace } from './useWorkspace.ts'
 
@@ -51,13 +51,22 @@ const VERBS: Record<Relation, [now: string, before: string]> = {
 }
 
 /** Something that is here, and can be at either end. */
-type Item = { id: string; of: Issue | Project; planned: PlannedProject; isIssue: boolean }
+type Item =
+  | { id: string; isIssue: true; of: Issue; planned: PlannedProject | null }
+  | { id: string; isIssue: false; of: Project; planned: PlannedProject }
 
-const itemsOf = (projects: readonly PlannedProject[]): Item[] =>
-  projects.flatMap((planned) => [
-    { id: planned.project.id, of: planned.project, planned, isIssue: false },
-    ...planned.issues.map((issue) => ({ id: issue.id, of: issue, planned, isIssue: true })),
-  ])
+const itemsOf = ({ projects, support }: Workspace): Item[] => {
+  const issueOf =
+    (planned: PlannedProject | null) =>
+    (issue: Issue): Item => ({ id: issue.id, isIssue: true, of: issue, planned })
+  return [
+    ...byPriority(projects).flatMap((planned): Item[] => [
+      { id: planned.project.id, isIssue: false, of: planned.project, planned },
+      ...planned.issues.map(issueOf(planned)),
+    ]),
+    ...support.map(issueOf(null)),
+  ]
+}
 
 /** One relation, as it reads from the one that is on screen. */
 type Link = { one: Item; other: Item; relation: Relation }
@@ -86,17 +95,13 @@ const startText = ({ startOn, finishedOn }: Project, today: Day): string => {
     : `${startOn <= today ? 'Started' : 'Starts'} ${formatDay(startOn, today)}`
 }
 
-const stateText = (
-  { of, planned, isIssue }: Item,
-  relation: Relation,
-  workspace: Workspace,
-): string => {
-  if (isIssue && 'statusChanges' in of) {
-    return STATUS_LABELS[currentStatus(of)]
+const stateText = (item: Item, relation: Relation, workspace: Workspace): string => {
+  if (item.isIssue) {
+    return STATUS_LABELS[currentStatus(item.of)]
   }
   return relation === 'blocked-by'
-    ? endText(planned, workspace)
-    : startText(planned.project, workspace.today)
+    ? endText(item.planned, workspace)
+    : startText(item.of, workspace.today)
 }
 
 /** What the dates of the two projects say about it, when one blocks the other. */
@@ -157,8 +162,8 @@ const save = (link: Link, isNow: boolean, workspace: Workspace): void => {
   })
 }
 
-const isOver = ({ of }: Item): boolean =>
-  'statusChanges' in of ? currentStatus(of) === 'done' : of.finishedOn !== null
+const isOver = (item: Item): boolean =>
+  item.isIssue ? currentStatus(item.of) === 'done' : item.of.finishedOn !== null
 
 /** What is over holds nothing up, and nothing can hold it up. */
 const relationsFor = (one: Item): readonly Relation[] =>
@@ -169,21 +174,19 @@ const hrefOf = ({ id, isIssue }: Item): string => (isIssue ? issueHref(id) : pro
 /** An issue can be above the page of its project, which has the same field. */
 const fieldOf = ({ isIssue }: Item): string => (isIssue ? 'relation' : 'project-relation')
 
-/** In the same project, or for a project, in the same period. */
+/** In the same project, or both in none. For a project, in the same period. */
 const isNear = (one: Item, { planned }: Item): boolean =>
   one.isIssue
-    ? planned.project.id === one.planned.project.id
-    : planned.period !== null && planned.period.id === one.planned.period?.id
+    ? planned?.project.id === one.planned?.project.id
+    : (planned?.period ?? null) !== null && planned?.period?.id === one.planned.period?.id
 
 /** A guess at what someone is looking for. Projects are by priority already. */
-const byNewest = ({ of: first }: Item, { of: second }: Item): number =>
-  'createdAt' in first && 'createdAt' in second
-    ? second.createdAt.localeCompare(first.createdAt)
-    : 0
+const byNewest = (first: Item, second: Item): number =>
+  first.isIssue && second.isIssue ? second.of.createdAt.localeCompare(first.of.createdAt) : 0
 
 /** Those to choose from: what is still open first, and what is close to it before the rest. */
 const offeredFor = (one: Item, relation: Relation, workspace: Workspace): Item[] => {
-  const all = itemsOf(byPriority(workspace.projects))
+  const all = itemsOf(workspace)
   const byId = new Map(all.map((each) => [each.id, each.of]))
   const place = (each: Item): number => (isOver(each) ? 2 : 0) + (isNear(one, each) ? 0 : 1)
   return all
@@ -263,7 +266,9 @@ const AddRelation = ({
             detail: [
               each.of.key,
               stateText(each, relation, workspace),
-              ...(one.isIssue && !isNear(one, each) ? [each.planned.project.title] : []),
+              ...(one.isIssue && !isNear(one, each)
+                ? [each.planned?.project.title ?? SUPPORT]
+                : []),
             ].join(' · '),
           })}
           countText={(count) => plural(count, what)}
@@ -289,7 +294,7 @@ export const Relations = ({
 }): ReactElement | null => {
   const [isAdding, setIsAdding] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
-  const items = itemsOf(workspace.projects)
+  const items = itemsOf(workspace)
   const one = items.find(({ id }) => id === of.id)
   if (!one) {
     return null
