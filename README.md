@@ -44,7 +44,7 @@ Then open <http://localhost:3100/?sample>, which has the same sample data.
 
 To see an end date slip, open “Team invitations without support”, which is on track, and add two issues. Each one says how much later the project is expected. The warning shows on its page and in the plan, and the chart shows both the added work and the later finish.
 
-`npm run build` runs every check and writes one file, `dist/index.html`. You can open it, host it on any site that uses HTTPS, or publish it as a Claude artifact. Its fonts come from Google Fonts, and it falls back to your system's fonts without them.
+`npm run build` runs every check and writes one file, `dist/index.html`. You can open it, host it on any site that uses HTTPS, or publish it as a Claude artifact. Its fonts are inside the file, for Latin letters. Other letters use your system's fonts.
 
 ## Try it with GitHub
 
