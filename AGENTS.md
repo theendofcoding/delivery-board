@@ -74,6 +74,24 @@ For coding agents and people. [README.md](README.md) says what the tool is for, 
 - **Saving goes through `run`** in `useWorkspace.ts`. It queues changes, reloads, shows the message, and offers the undo. Send only the fields that changed. It also looks every minute for what others changed.
 - **No new dependency** without a strong reason. Prefer what the browser already does. The editor is the one exception so far, because browsers have none: it more than doubles the size of the page.
 
+## Updating packages
+
+Use npm 11.10 or later, so check `npm -v` first. Older versions, such as the one that comes with Node 22, ignore the next rule, often without a warning.
+
+When npm chooses versions, `.npmrc` makes it skip those published less than 7 days ago, because most malicious releases are found within days. `npm ci` does not check this: it installs what the lock file says. Do not work around the wait. The exception is an urgent security fix, when all of this is true:
+
+1. The problem is serious, it affects the app or the computers we work on, and waiting is the bigger risk. A moderate warning in a development tool can wait.
+2. You checked the exact version: its usual publisher released it, it matches the public source, and you read what changed in the published files. A valid signature alone proves little.
+3. A maintainer approved it. An agent asks first, and never decides this alone.
+
+Then shorten the wait for that one update:
+
+1. Do not install yet. Change the lock file first, for example with `npm update ws --min-release-age=6 --package-lock-only`. For a package listed in `package.json`, use `npm install --save-exact vite@<version>` with the same two options. Shorten the wait by as little as needed.
+2. Look at what changed in the lock file. The shorter wait also covers the packages that `ws` needs, so each new version must be one you checked, or older than 7 days.
+3. Only then run `npm ci`. Say in the pull request why it could not wait.
+
+Do not use `npm audit fix` for this, because it can update many packages. Do not use `min-release-age-exclude` either: it removes the whole wait for a package. Do not change `.npmrc`.
+
 ## Style
 
 - Strict TypeScript, with the lint rules of [properties-file](https://github.com/properties-file/properties-file/blob/main/eslint/config.ts), except those that only matter to a library. `eslint.config.ts` says which kinds, and why. Types are contracts: no `any`, no casts, and every named function says what it returns.
