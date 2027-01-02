@@ -203,23 +203,22 @@ export const Finder = <T extends { id: string }>({
     if (found === 'failed') {
       return `${failedText}${asked === '' ? '' : ' Press Enter to try again.'}`
     }
-    const first = `First ${MAX_SHOWN} of ${countText(all.length)}`
+    const count = countText(all.length)
+    const isCut = all.length > MAX_SHOWN
     if (asked === '') {
-      return all.length > MAX_SHOWN
-        ? `${first}. Type to search.`
-        : all.length === 0
-          ? ''
-          : (suggestedTitle ?? countText(all.length))
+      if (suggestedTitle !== undefined && all.length > 0) {
+        return `${suggestedTitle}${isCut ? ` (first ${MAX_SHOWN})` : ''}`
+      }
+      return isCut ? `First ${MAX_SHOWN} of ${count}. Type to search.` : all.length > 0 ? count : ''
     }
     if (shown.length === 0) {
       return nobodyText(asked)
     }
-    if (all.length > MAX_SHOWN) {
-      return `${first}. Keep typing.`
+    // The tracker can have left some out, so nobody knows how many there are.
+    if (find && all.length >= MOST_FOUND) {
+      return `First ${countText(shown.length)}. Keep typing.`
     }
-    return find && all.length >= MOST_FOUND
-      ? `${countText(all.length)} or more. Keep typing.`
-      : `${countText(all.length)} found`
+    return isCut ? `First ${MAX_SHOWN} of ${count}. Keep typing.` : `${count} found`
   })()
   const isListed = isOpen && (shown.length > 0 || status !== '')
   const hasActive = isListed && active >= 0 && active < shown.length
