@@ -113,13 +113,22 @@ const partsOf = (text: string): string[] =>
 type Named = Pick<Issue | Project, 'key' | 'title' | 'url'>
 
 /** How close it is to what someone typed, or pasted. 0 is exactly that one, and `null` is not at all. */
-const distanceOf = ({ key, title, url }: Named, text: string): number | null => {
+const distanceOf = (
+  { key, title, url }: Named,
+  text: string,
+  isKeyEnough: boolean,
+): number | null => {
   if (isKeyOf(text, key) || (url !== null && withoutPlace(text) === withoutPlace(url))) {
     return 0
   }
   const name = plain(`${title} ${key}`)
   const typed = plain(text)
-  if (typed.split(/\s+/u).some((word) => !name.includes(word))) {
+  const isInTitle = (word: string): boolean => plain(title).includes(word)
+  const typedWords = typed.split(/\s+/u)
+  if (
+    typedWords.some((word) => !name.includes(word)) ||
+    (!isKeyEnough && typedWords.every((word) => !isInTitle(word)))
+  ) {
     return null
   }
   const words = partsOf(typed)
@@ -136,11 +145,16 @@ const distanceOf = ({ key, title, url }: Named, text: string): number | null => 
 }
 
 /** Those that fit what someone typed, the closest first. Equal ones keep their order. */
-export const matchesOf = <T>(all: readonly T[], text: string, named: (one: T) => Named): T[] =>
-  all
-    .flatMap((one) => {
-      const distance = distanceOf(named(one), text)
+export const matchesOf = <T>(all: readonly T[], text: string, named: (one: T) => Named): T[] => {
+  const matches = (isKeyEnough: boolean): { one: T; distance: number }[] =>
+    all.flatMap((one) => {
+      const distance = distanceOf(named(one), text, isKeyEnough)
       return distance === null ? [] : { one, distance }
     })
+  // The name of a repository matches all its issues. Alone, it only counts when no title has a word
+  // of what someone typed. A number is in the key too, and that one says more.
+  const byTitle = /\d/u.test(text) ? [] : matches(false)
+  return (byTitle.length > 0 ? byTitle : matches(true))
     .toSorted((first, second) => first.distance - second.distance)
     .map(({ one }) => one)
+}

@@ -136,11 +136,20 @@ it('offers people who have work, and says so when it finds nobody or cannot sear
   const user = await open('#team', 'Core team')
   const field = screen.getByLabelText('Add someone')
   await user.click(field)
-  screen.getByText('Already have work in your tracker')
+  screen.getByText('3 people with work, not on the team yet')
   const list = within(screen.getByRole('listbox', { name: 'People' }))
   expect(
     list.getAllByRole('option').map((one) => one.querySelector('b')?.textContent),
   ).toStrictEqual(['Jonas Berg', 'Sara Haddad', 'Mina Park'])
+  const people = Array.from({ length: 100 }, (_, index) => ({
+    id: `many-${index}`,
+    name: `Person ${index}`,
+    handle: null,
+  }))
+  vi.spyOn(services.tracker, 'findPeople').mockResolvedValueOnce(people)
+  await user.type(field, 'p')
+  await screen.findByText('100 people or more. Keep typing to see fewer.')
+  await user.clear(field)
   await user.type(field, 'zzz')
   await screen.findByText(
     'No one with access to your repositories matches “zzz”. A repository admin can let them in.',

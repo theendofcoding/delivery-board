@@ -38,14 +38,15 @@ export const PersonFinder = ({
   const help = sources.flatMap(({ name, addPeopleUrl: href }) =>
     href === null ? [] : { text: `Give access to ${shortName(name, names)}`, href },
   )
+  const suggested = suggestedFor(team, workspace)
   return (
     <Finder
       label="Add someone"
       name="who"
       placeholder={tracker.findPeopleBy}
       things="People"
-      suggested={suggestedFor(team, workspace)}
-      suggestedTitle="Already have work in your tracker"
+      suggested={suggested}
+      suggestedTitle={`${peopleCount(suggested.length)} with work, not on the team yet`}
       find={async (text) => tracker.findPeople(text)}
       show={(person) => {
         const others = teams.filter((one) => one.id !== team.id && isOn(one, person))

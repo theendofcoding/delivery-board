@@ -19,7 +19,7 @@ import {
 } from '../core/relations.ts'
 import { byFirstDifference } from '../core/sorting.ts'
 import { endOf, waitProblem } from '../core/waiting.ts'
-import { Finder, MAX_SHOWN } from './Finder.tsx'
+import { Finder } from './Finder.tsx'
 import { Icon } from './Icon.tsx'
 import { endDayText, Field, plural, tabFor, waitText } from './parts.tsx'
 import { focusSoon, issueHref, projectHref } from './route.ts'
@@ -252,11 +252,6 @@ const AddRelation = ({
           placeholder="Title, number, or link"
           things={one.isIssue ? 'Issues' : 'Projects'}
           suggested={offered}
-          suggestedTitle={
-            offered.length > MAX_SHOWN
-              ? `${MAX_SHOWN} of ${plural(offered.length, what)}. Type to search all of them.`
-              : 'Choose one, or type to search'
-          }
           onCancel={onDone}
           findHere={(text) => {
             // The link of its page here, which starts with the address of this tool.

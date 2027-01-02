@@ -1723,7 +1723,10 @@ it('says how many issues there are, and finds one from another project by its li
   await user.click(screen.getByRole('button', { name: 'Add relation' }))
   await user.click(screen.getByRole('combobox', { name: 'Issue' }))
   const list = within(screen.getByRole('listbox'))
-  screen.getByText(/^8 of \d{2,} issues\. Type to search all of them\.$/u)
+  // All of them are there, and not only the first few.
+  const { length } = list.getAllByRole('option')
+  expect(length).toBeGreaterThan(20)
+  screen.getByText(`${length} issues`)
   // The newest ones of its own project come first.
   const near = issues
     .filter((each) => each.projectId === projectId && each.id !== id)
@@ -1744,6 +1747,60 @@ it('says how many issues there are, and finds one from another project by its li
   )
   await user.keyboard('{Enter}')
   await screen.findByText(`“${one}” is now blocked by “${other}”.`)
+})
+
+it('draws a long list in parts, and the keyboard gets to its end', async () => {
+  const load = services.tracker.load
+  const title = 'Update the help page'
+  services.tracker.load = async () => {
+    const all = await load()
+    const copies = all.issues
+      .filter((one) => one.title === title)
+      .flatMap((one) =>
+        Array.from({ length: 200 }, (_, index) => ({
+          ...one,
+          id: `${one.id}${1000 + index}`,
+          title: `Clone ${index}`,
+        })),
+      )
+    return { ...all, issues: [...all.issues, ...copies] }
+  }
+  const { issues } = await services.tracker.load()
+  const user = await open(issueHref(issues.find((one) => one.title === title)?.id ?? ''), title)
+  await user.click(screen.getByRole('button', { name: 'Add relation' }))
+  const field = screen.getByRole('combobox', { name: 'Issue' })
+  await user.type(field, 'clone')
+  screen.getByText('200 issues found')
+  const options = (): HTMLElement[] => within(screen.getByRole('listbox')).getAllByRole('option')
+  expect(options()).toHaveLength(50)
+  expect(options()[0]?.getAttribute('aria-setsize')).toBe('200')
+  const list = options()[0]?.closest('.found') ?? field
+  const scrollTo = (scrollTop: number): void => {
+    Object.defineProperties(list, {
+      scrollHeight: { configurable: true, value: 200 * 62 },
+      clientHeight: { configurable: true, value: 380 },
+    })
+    list.scrollTop = scrollTop
+    fireEvent.scroll(list)
+  }
+  scrollTo(1000)
+  expect(options()).toHaveLength(50)
+  scrollTo(2400)
+  expect(options()).toHaveLength(100)
+  // Also for someone who drags the scrollbar to its end at once.
+  scrollTo(200 * 62 - 380)
+  expect(options()).toHaveLength(200)
+  await user.type(field, '{Backspace}e')
+  expect(options()).toHaveLength(50)
+  // From the first one up, which is the last one.
+  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined)
+  await user.keyboard('{ArrowUp}')
+  expect(scroll.mock.contexts).toStrictEqual([options()[199]])
+  expect(options()).toHaveLength(200)
+  expect(options()[199]?.getAttribute('aria-selected')).toBe('true')
+  // Another search starts again.
+  await user.type(field, ' 1')
+  expect(options()).toHaveLength(50)
 })
 
 it('offers only a link for something that is over', async () => {

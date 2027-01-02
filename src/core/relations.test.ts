@@ -105,10 +105,17 @@ it('finds words by their start first, in any order and without accents', () => {
   expect(keysFor('page cart', ...all)).toStrictEqual([])
 })
 
-it('finds a word in a title before the same one in the name of a repository', () => {
-  expect(
-    keysFor('app', ['web-app#1', 'Pay by card'], ['web-app#2', 'Rename the app']),
-  ).toStrictEqual(['web-app#2', 'web-app#1'])
+it('goes by the name of a repository only when no title has what someone typed', () => {
+  const all: [string, string][] = [
+    ['web-app#1', 'Pay by card'],
+    ['web-app#2', 'Rename the app'],
+    ['shop#3', 'Print labels'],
+  ]
+  expect(keysFor('app', ...all)).toStrictEqual(['web-app#2'])
+  expect(keysFor('web-app', ...all)).toStrictEqual(['web-app#1', 'web-app#2'])
+  expect(keysFor('app 1', ...all)).toStrictEqual(['web-app#1'])
+  // Together with a word of a title, it does count.
+  expect(keysFor('web card', ...all)).toStrictEqual(['web-app#1'])
 })
 
 it('finds the one with exactly that title first', () => {

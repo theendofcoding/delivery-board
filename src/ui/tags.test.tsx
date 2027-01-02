@@ -286,6 +286,19 @@ it('finds a name with a hyphen, letter by letter', async () => {
   expect(screen.getByLabelText(FIELD).textContent).toBe('@mroy ')
 })
 
+it('lists everyone who matches, and says how many', async () => {
+  await openIssue()
+  const many = Array.from({ length: 30 }, (_, index) => ({
+    id: `many-${index}`,
+    name: `Zoe ${index}`,
+    handle: `zoe-${index}`,
+  }))
+  vi.spyOn(services.tracker, 'findPeople').mockResolvedValue(many)
+  await typeIn(FIELD, '@zoe')
+  await screen.findByText(/^30 people to tag/u)
+  expect(within(list()).getAllByRole('option')).toHaveLength(30)
+})
+
 it('shows who someone is with a click on their tag, or on their name', async () => {
   vi.spyOn(services.tracker, 'profileOf').mockImplementation((handle) => ({
     url: `https://example.com/${handle}`,

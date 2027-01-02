@@ -38,6 +38,9 @@ export class Refusal extends Error {
 /** An image that is not in the tracker yet. The text shows it by its address, which only works here. */
 export type NewImage = { address: string; file: File }
 
+/** With this many answers or more, a search can have left some out. */
+export const MOST_FOUND = 100
+
 /** Where issues and projects live: Jira, Linear, GitHub, or sample data. */
 export type Tracker = {
   /** What people call it, and its logo: the path of an SVG on a square of 16. */
@@ -60,7 +63,10 @@ export type Tracker = {
    * asks while it draws, so an adapter that needs a call for this remembers what it has loaded.
    */
   profileOf: (handle: string) => { url: string | null; imageUrl: string | null }
-  /** Everyone who can be given an issue in one of the sources and matches this text. */
+  /**
+   * Everyone who can be given an issue in one of the sources and matches this text. When there are
+   * more, at least `MOST_FOUND` of them.
+   */
   findPeople: (text: string) => Promise<Person[]>
   createProject: (sourceId: string, fields: Omit<ProjectFields, 'description'>) => Promise<Project>
   /** Some trackers can only record today as `finishedOn`. */

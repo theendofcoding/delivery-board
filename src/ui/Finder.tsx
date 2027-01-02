@@ -9,12 +9,17 @@ import {
   useState,
 } from 'react'
 import { isNormalizedError, noThrow } from '../noThrow.ts'
-import { keepNear } from './listPlace.ts'
+import { MOST_FOUND } from '../ports.ts'
+import { keepNear, placeInSight } from './listPlace.ts'
 import { tabFor } from './parts.tsx'
 import { elementWithId } from './route.ts'
 
-/** A longer list is quicker to narrow down than to read. */
-export const MAX_SHOWN = 8
+/** How many it draws at once. The next ones come before someone has scrolled to the end. */
+const PAGE = 50
+/** In pixels, and about a whole list. */
+const NEAR_END = 400
+/** In pixels, about one of them. The list leaves room for the others, for its scrollbar. */
+const ROW = 62
 /** The tracker does not have to answer to every letter. */
 const PAUSE_MS = 200
 
@@ -52,7 +57,8 @@ export const Finder = <T extends { id: string }>({
   things: string
   /** What to offer before someone types. `null` while that is not known yet. */
   suggested: readonly T[] | 'failed' | null
-  suggestedTitle: string
+  /** What those are. Without it, the list says how many there are. */
+  suggestedTitle?: string
   show: (one: T) => Option
   /** Whether it is there already, so that nobody can add it again. */
   isAdded?: (one: T) => boolean
@@ -73,12 +79,15 @@ export const Finder = <T extends { id: string }>({
   const [text, setText] = useState('')
   const [latest, setLatest] = useState<Answer | null>(null)
   const [isOpen, setIsOpen] = useState(false)
-  /** Nothing, until someone types or uses the arrow keys: Enter must not add a stranger. */
+  /** Nothing, until someone types, scrolls, or uses the arrow keys: Enter must not add a stranger. */
   const [active, setActive] = useState(-1)
+  const [most, setMost] = useState(PAGE)
   const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const sideRef = useRef({ isAbove: false })
+  /** The pointer is on it already, and the list must not move below it. */
+  const isByKeyRef = useRef(false)
   const askedRef = useRef('')
   const pauseRef = useRef<ReturnType<typeof setTimeout>>(undefined)
 
@@ -88,9 +97,9 @@ export const Finder = <T extends { id: string }>({
   const found = (asked === '' ? suggested : answer?.found) ?? []
   const all = found === 'failed' || !isAnswered ? [] : found
   // Enter adds the first one, so that has to be one that can still be added.
-  const shown = all
-    .toSorted((one, other) => Number(isAdded(one)) - Number(isAdded(other)))
-    .slice(0, MAX_SHOWN)
+  const sorted = all.toSorted((one, other) => Number(isAdded(one)) - Number(isAdded(other)))
+  const shown = sorted.slice(0, most)
+  const roomBelow = (sorted.length - shown.length) * ROW
 
   const ask = async (question: string): Promise<void> => {
     const result = await noThrow(async () => find?.(question) ?? [])
@@ -105,6 +114,8 @@ export const Finder = <T extends { id: string }>({
   const search = (typed: string): void => {
     setText(typed)
     setIsOpen(true)
+    setMost(PAGE)
+    isByKeyRef.current = false
     // Enter takes the first one, so that has to be in sight.
     if (listRef.current) {
       listRef.current.scrollTop = 0
@@ -132,6 +143,7 @@ export const Finder = <T extends { id: string }>({
 
   const close = (): void => {
     setIsOpen(false)
+    setMost(PAGE)
     // The list can have others when it opens again.
     setActive(asked === '' ? -1 : 0)
   }
@@ -156,6 +168,15 @@ export const Finder = <T extends { id: string }>({
   }
   const onKeyDown = (event: KeyboardEvent): void => {
     onEscape(event)
+    const inSight =
+      isListed && ['Enter', 'ArrowUp', 'ArrowDown'].includes(event.key) && listRef.current
+        ? placeInSight(listRef.current, active)
+        : null
+    if (inSight !== null) {
+      event.preventDefault()
+      setActive(inSight)
+      return
+    }
     // In some languages, Enter first confirms the word itself.
     if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
       event.preventDefault()
@@ -175,10 +196,11 @@ export const Finder = <T extends { id: string }>({
     if (!isOpen) {
       setIsOpen(true)
     } else if (shown.length > 0) {
-      const next = active === -1 && step === -1 ? shown.length - 1 : active + step
-      const place = (next + shown.length) % shown.length
+      const next = active === -1 && step === -1 ? sorted.length - 1 : active + step
+      const place = (next + sorted.length) % sorted.length
+      isByKeyRef.current = true
       setActive(place)
-      elementWithId(`${id}-${place}`)?.scrollIntoView({ block: 'nearest' })
+      setMost(Math.max(most, place + PAGE))
     }
   }
 
@@ -190,13 +212,13 @@ export const Finder = <T extends { id: string }>({
       return `${failedText}${asked === '' ? '' : ' Press Enter to try again.'}`
     }
     if (asked === '') {
-      return shown.length === 0 ? '' : suggestedTitle
+      return shown.length === 0 ? '' : (suggestedTitle ?? countText(all.length))
     }
     if (shown.length === 0) {
       return nobodyText(asked)
     }
-    return all.length > MAX_SHOWN
-      ? `${countText(all.length)} match. Keep typing to see fewer.`
+    return find && all.length >= MOST_FOUND
+      ? `${countText(all.length)} or more. Keep typing to see fewer.`
       : `${countText(all.length)} found`
   })()
   const isListed = isOpen && (shown.length > 0 || status !== '')
@@ -215,14 +237,26 @@ export const Finder = <T extends { id: string }>({
       list.hidePopover()
     }
   }, [isListed])
-  const shownIds = shown.map((one) => one.id).join(' ')
+  useLayoutEffect(() => {
+    if (!isByKeyRef.current) {
+      return
+    }
+
+    isByKeyRef.current = false
+    elementWithId(`${id}-${active}`)?.scrollIntoView({ block: 'nearest' })
+  }, [id, active])
+  // The list is never higher than these.
+  const firstIds = shown
+    .slice(0, 10)
+    .map((one) => one.id)
+    .join(' ')
   useLayoutEffect(() => {
     const [list, input] = [listRef.current, inputRef.current]
     return isListed && list && input
       ? keepNear(list, () => input.getBoundingClientRect(), sideRef.current)
       : undefined
     // Other lines, or another text above them, can have another height.
-  }, [isListed, shownIds, status])
+  }, [isListed, firstIds, status])
   const isNobody = isAnswered && found !== 'failed' && asked !== '' && shown.length === 0
 
   return (
@@ -268,9 +302,21 @@ export const Finder = <T extends { id: string }>({
             // Keeps the focus in the field, also for the scrollbar.
             event.preventDefault()
           }}
+          onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
+            const left = scrollHeight - roomBelow - scrollTop - clientHeight
+            if (roomBelow > 0 && left < NEAR_END) {
+              // Someone who drags the scrollbar can be far below what is there.
+              setMost(shown.length + PAGE + Math.ceil(Math.max(0, -left) / ROW))
+            }
+          }}
         >
           <p role="status">{isListed ? status : ''}</p>
-          <div id={`${id}-list`} role="listbox" aria-label={things}>
+          <div
+            id={`${id}-list`}
+            role="listbox"
+            aria-label={things}
+            style={{ paddingBottom: roomBelow }}
+          >
             {isAnswered &&
               shown.map((one, index) => {
                 const { name: title, detail = null, note = null } = show(one)
@@ -282,6 +328,8 @@ export const Finder = <T extends { id: string }>({
                     id={`${id}-${index}`}
                     role="option"
                     aria-selected={index === active}
+                    aria-setsize={sorted.length}
+                    aria-posinset={index + 1}
                     aria-disabled={isAdded(one)}
                     onPointerMove={() => {
                       setActive(index)

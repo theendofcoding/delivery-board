@@ -16,13 +16,11 @@ import {
 import { type Person, plain, type Team } from '../core/model.ts'
 import { isNormalizedError, noThrow } from '../noThrow.ts'
 import { canTag, TAG } from './formatting.ts'
-import { keepNear } from './listPlace.ts'
+import { keepNear, placeInSight } from './listPlace.ts'
 import { peopleCount, teamFirst } from './parts.tsx'
 import { elementWithId } from './route.ts'
 import type { Workspace } from './useWorkspace.ts'
 
-/** A longer list is quicker to narrow down than to read. */
-const MAX_SHOWN = 8
 /** Someone who types does not need an answer to every letter. */
 const PAUSE_MS = 200
 
@@ -177,7 +175,7 @@ export const TagList = ({
   const shown = [
     ...taggable.filter((one) => isMatch(one, text)),
     ...taggable.filter((one) => !isMatch(one, text) && isFound(one)),
-  ].slice(0, MAX_SHOWN)
+  ]
   const count = shown.length
   const isShown = count > 0
   const idOf = (one: Person): string => `${id}-${one.id}`
@@ -218,7 +216,13 @@ export const TagList = ({
       }
       const step = { ArrowUp: -1, ArrowDown: 1 }[key]
       const chosen = key === 'Enter' || key === 'Tab' ? shown[active] : undefined
-      if (step !== undefined) {
+      const inSight =
+        (step !== undefined || chosen) && listRef.current
+          ? placeInSight(listRef.current, active)
+          : null
+      if (inSight !== null) {
+        setActive(inSight)
+      } else if (step !== undefined) {
         setActive((active + step + count) % count)
       } else if (chosen) {
         choose(chosen)
@@ -250,6 +254,12 @@ export const TagList = ({
     }
     return keepNear(list, () => editor.view.coordsAtPos(typed.from), sideRef.current)
   }, [editor, typed, count])
+  useLayoutEffect(() => {
+    // The first one is active again, so that has to be in sight.
+    if (listRef.current) {
+      listRef.current.scrollTop = 0
+    }
+  }, [text])
   useEffect(() => {
     if (activeId === undefined) {
       return

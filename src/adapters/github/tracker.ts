@@ -20,7 +20,7 @@ import {
   STATUS_LABELS,
 } from '../../core/model.ts'
 import { isNormalizedError, noThrow } from '../../noThrow.ts'
-import { type NewImage, Refusal, type Tracker } from '../../ports.ts'
+import { MOST_FOUND, type NewImage, Refusal, type Tracker } from '../../ports.ts'
 import { GITHUB } from './logo.ts'
 import { type Repository, sourceFrom } from './sources.ts'
 
@@ -174,7 +174,7 @@ const MOVE = `mutation Move(
 }`
 const PEOPLE = `query People($owner: String!, $name: String!, $text: String!) {
   repository(owner: $owner, name: $name) {
-    assignableUsers(first: 100, query: $text) { nodes { ${USER} } }
+    assignableUsers(first: ${MOST_FOUND}, query: $text) { nodes { ${USER} } }
   }
 }`
 const LOGIN = `query Login($id: ID!) { node(id: $id) { ... on User { login name } } }`

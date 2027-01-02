@@ -1130,7 +1130,13 @@ ol .time-row .what {
   box-shadow: 0 8px 24px rgb(2 12 16 / 25%);
 }
 .found > p {
+  position: sticky;
+  z-index: 1;
+  top: 0;
   padding: 10px 14px;
+  background: var(--card);
+  /* Over the line of the first one below it. */
+  box-shadow: 0 1px var(--line);
   overflow-wrap: anywhere;
   color: var(--soft);
   font-size: 14px;
@@ -1148,12 +1154,25 @@ ol .time-row .what {
   background: none;
   text-align: start;
 }
+/* This text covers the first lines. */
+.found:has(> p) {
+  scroll-padding-top: 42px;
+}
 .found[popover] {
   inset: auto;
   margin: 0;
   padding: 0;
   color: inherit;
   overscroll-behavior: contain;
+}
+/* In sight at all times, where a browser allows that: a Mac hides it until someone scrolls. */
+.found[popover]::-webkit-scrollbar {
+  width: 12px;
+}
+.found[popover]::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background: var(--soft) content-box;
 }
 .tag-list {
   width: min(280px, calc(100vw - 16px));

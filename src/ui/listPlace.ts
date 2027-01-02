@@ -60,3 +60,23 @@ export const keepNear = (
     window.visualViewport?.removeEventListener('scroll', place)
   }
 }
+
+/**
+ * Someone can scroll away from the active option. Then the next key starts from what they see: this
+ * is the place of the first one in sight. It is `null` when the active one is in sight.
+ */
+export const placeInSight = (list: HTMLElement, active: number): number | null => {
+  const { top, bottom } = list.getBoundingClientRect()
+  // A text stays on top of the options.
+  const start = top + (list.querySelector('p')?.offsetHeight ?? 0)
+  const options = [...list.querySelectorAll('[role="option"]')].map((one) =>
+    one.getBoundingClientRect(),
+  )
+  const current = options[active]
+  const isInSight = current
+    ? current.bottom >= start && current.top <= bottom
+    : list.scrollTop === 0
+  return isInSight
+    ? null // In a very low window, one can be higher than the list.
+    : options.findIndex((one) => one.top >= start || one.bottom >= bottom)
+}

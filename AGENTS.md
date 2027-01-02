@@ -41,8 +41,8 @@ For coding agents and people. [README.md](README.md) says what the tool is for, 
 | The two groupings of the timeline                                         | `src/ui/ByPriority.tsx`, `src/ui/ByPerson.tsx`  |
 | A bar, and how it is dragged                                              | `src/ui/ProjectBar.tsx`, `src/ui/useBarDrag.ts` |
 | Finding people in the tracker                                             | `src/ui/PersonFinder.tsx`                       |
-| The search field for people, sources, and relations                       | `src/ui/Finder.tsx`                             |
-| Where a list goes that opens above everything                             | `src/ui/listPlace.ts`                           |
+| A search field with a list to choose from: people, sources, relations     | `src/ui/Finder.tsx`                             |
+| Where a list goes that opens above everything, and what is in sight in it | `src/ui/listPlace.ts`                           |
 | The page with the sources                                                 | `src/ui/SourcesView.tsx`                        |
 | What is on the board, and its filters                                     | `src/ui/BoardView.tsx`                          |
 | The rows, columns, and cards of the board                                 | `src/ui/Lanes.tsx`                              |
