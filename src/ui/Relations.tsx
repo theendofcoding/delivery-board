@@ -10,7 +10,14 @@ import {
   STATUS_LABELS,
 } from '../core/model.ts'
 import { byPriority } from '../core/planning.ts'
-import { canRelate, isRelated, type Relation, RELATIONS, withRelation } from '../core/relations.ts'
+import {
+  canRelate,
+  isKeyOf,
+  isRelated,
+  type Relation,
+  RELATIONS,
+  withRelation,
+} from '../core/relations.ts'
 import { endOf, waitProblem } from '../core/waiting.ts'
 import { Finder } from './Finder.tsx'
 import { Icon } from './Icon.tsx'
@@ -243,10 +250,13 @@ const AddRelation = ({
           onEscape={onDone}
           find={async (text) => {
             const words = plain(text).split(' ')
-            return offered.filter(({ of }) => {
-              const name = plain(`${of.title} ${of.key}`)
-              return words.every((word) => name.includes(word))
-            })
+            const isExact = ({ of }: Item): boolean => isKeyOf(text, of.key)
+            return offered
+              .filter(({ of }) => {
+                const name = plain(`${of.title} ${of.key}`)
+                return words.every((word) => name.includes(word))
+              })
+              .toSorted((first, second) => Number(isExact(second)) - Number(isExact(first)))
           }}
           show={(each) => ({
             name: each.of.title,
@@ -255,7 +265,7 @@ const AddRelation = ({
           })}
           countText={(count) => plural(count, what)}
           nobodyText={(text) =>
-            `No ${what} to choose matches “${text}”.${relation === 'relates-to' ? '' : ' One that is finished, or that would make a circle, is not in this list.'}`
+            `No ${what} to choose matches “${text}”. One that is ${relation === 'relates-to' ? 'there already' : 'there already, is finished, or would make a circle'} is not in this list.`
           }
           failedText="The search did not work."
           onAdd={(other) => {

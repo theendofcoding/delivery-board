@@ -89,3 +89,10 @@ export const withoutRelations = (
   blockedByIds: withRelation(blockedByIds, id, false),
   relatedIds: withRelation(relatedIds, id, false),
 })
+
+/** Whether someone typed the whole key or number, such as "#12". A search also finds 120 with that. */
+export const isKeyOf = (text: string, key: string): boolean => {
+  const typed = text.trim().toLowerCase()
+  const number = /\d+$/u.exec(key)?.[0]
+  return typed === key.toLowerCase() || (number !== undefined && typed.replace('#', '') === number)
+}

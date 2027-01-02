@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Issue } from './model.ts'
-import { canRelate, isRelated, type Linked, openBlockers, type Relation } from './relations.ts'
+import {
+  canRelate,
+  isKeyOf,
+  isRelated,
+  type Linked,
+  openBlockers,
+  type Relation,
+} from './relations.ts'
 import { planned } from './testing.ts'
 
 const linked = (id: string, blockedByIds: string[] = [], relatedIds: string[] = []): Linked => ({
@@ -70,4 +77,11 @@ it('counts only what still blocks an issue', () => {
   const ids = projects.map(({ project }) => project.id)
   const own = { ...blocked, blockedByIds: [...blocked.blockedByIds, ...ids] }
   expect(openBlockers(own, projects).map(({ id }) => id)).toStrictEqual([ids[0], '1', ids[1]])
+})
+
+it('knows a whole number from a part of one', () => {
+  const keys = ['shop#120', 'shop#12', 'SHOP-12']
+  expect(keys.map((key) => isKeyOf('#12', key))).toStrictEqual([false, true, true])
+  expect(keys.map((key) => isKeyOf('12 ', key))).toStrictEqual([false, true, true])
+  expect(keys.map((key) => isKeyOf('shop-12', key))).toStrictEqual([false, false, true])
 })
