@@ -23,6 +23,9 @@
     },
     "eslint-plugin-jsx-a11y": {
       "eslint": "$eslint"
+    },
+    "eslint-plugin-tsdoc": {
+      "@typescript-eslint/utils": "$typescript-eslint"
     }
   },
   "dependencies": {
