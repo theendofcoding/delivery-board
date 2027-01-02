@@ -117,7 +117,7 @@ export type Project = {
   dueOn: Day | null
   /** Set by a person. All issues being done does not mean the outcome is delivered. */
   finishedOn: Day | null
-  /** The projects that should end before this one starts. There can be some that are not here. */
+  /** What should end before this one starts: mostly projects, and only those count for its dates. There can be some that are not here. */
   blockedByIds: string[]
   /** As with an issue. */
   relatedIds: string[]

@@ -66,7 +66,7 @@ Two projects, or two issues, can have a relation. It lives in the tracker, and n
 - **Blocks:** the same relation, seen from the other end.
 - **Relates to:** only a link, for who reads it. Both ends show it.
 
-Someone can add and remove each kind on the page of a project and in an issue, with an undo. Two things can never block each other, also not through others, so those that would make such a circle are not offered. Neither are finished ones, except for "relates to". A project and an issue can have a relation in the tracker. The tool shows it, but does not offer it. For "blocked by" and "relates to", it says how many lead to something that is not in this tool. What something blocks outside this tool shows only in the tracker.
+Someone can add and remove each kind on the page of a project and in an issue, with an undo. Two things should never block each other, also not through others, so those that would make such a circle are not offered. Neither are finished ones, except for "relates to". A project and an issue can have a relation in the tracker. The tool shows it, but does not offer it. For "blocked by" and "relates to", it says how many lead to something that is not in this tool. What something blocks outside this tool shows only in the tracker.
 
 What a relation does:
 
@@ -79,7 +79,7 @@ What a relation does:
 
 ## Rules
 
-1. **Every fact lives in one place.** Issues, statuses, assignees, comments, and the owner and dates of a project, and relations live in the tracker. Periods, teams, durations, priorities, support turns, and who works on which project live in this tool.
+1. **Every fact lives in one place.** Issues, statuses, assignees, comments, relations, and the owner and dates of a project live in the tracker. Periods, teams, durations, priorities, support turns, and who works on which project live in this tool.
 2. **The tool suggests, a person decides.** Anything can be set by hand. The tool warns about it, and never blocks it.
 3. **What a person has set stays.** The schedule only moves projects that it placed itself.
 4. **The same chart for every project:** finished issues against all issues, over time. The total is always visible, so growing scope is too. It appears on the day the project starts. A dashed line shows the even pace that the end date asks for.

@@ -1659,6 +1659,8 @@ form.inline .field {
 .new-relation {
   display: grid;
   gap: 10px 12px;
+  /* Its heading, with the button to cancel, stays in sight above it. */
+  scroll-margin-top: 56px;
 }
 .new-relation small {
   display: block;
